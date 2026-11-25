@@ -1,0 +1,30 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  switch:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ludonimbus.nro
+        run: make -j"$(nproc)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ludonimbus-nro
+          path: ludonimbus.nro
+
+  # The shared core (network, zip, protocol, sync) on Linux. The full host
+  # test needs a running PC: see tests/host/main.cpp.
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries
+        run: sudo apt-get update && sudo apt-get install -y libmbedtls-dev libjansson-dev zlib1g-dev
+      - name: Build the host test
+        working-directory: tests/host
+        run: make
