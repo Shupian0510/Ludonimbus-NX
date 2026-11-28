@@ -57,7 +57,9 @@ int connect_to(const std::string& host, int port, std::string& err) {
         err = "no socket";
         return -1;
     }
-    timeval tv{20, 0};
+    // The PC answers at once, except for an upload: it checks the cloud's
+    // newest version first (a few seconds on a slow cloud).
+    timeval tv{60, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     if (connect(fd, res->ai_addr, res->ai_addrlen) != 0) {

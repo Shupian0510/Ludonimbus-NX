@@ -27,6 +27,9 @@ std::string save_root(uint64_t title);    // nxsave-<title id>
 std::string device_root(uint64_t title);  // nxdevice-<title id>
 
 std::string url_encode(const std::string& s);
+/// `s` with everything but printable ASCII dropped (runs of other
+/// characters become one space), trimmed.
+std::string ascii_only(const std::string& s);
 
 /// A fingerprint of a save's contents (paths, sizes, CRC32s): changes when
 /// any file is added, removed or changed. Kept per game after each sync to

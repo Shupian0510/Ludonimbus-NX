@@ -22,7 +22,9 @@ Homebrew for Switch consoles running Atmosphère: syncs your Switch saves throug
 | − | Pair with another PC, change user |
 | + | Exit |
 
-When both the Switch and the cloud have new saves of a game, you choose: **use the cloud's** (the Switch's saves are kept as a backup version first) or **keep the Switch's** (the cloud's stays in the version history). Nothing is overwritten without a copy in the cloud.
+The list shows up at once; games the PC is still checking with the cloud say *checking...* and update by themselves. An upload is handed to the PC right away (*uploading...*): you can close Ludonimbus or turn off the Switch, the PC finishes it and retries if the cloud is away.
+
+When both the Switch and the cloud have new saves of a game, you choose: **use the cloud's** (the Switch's saves are kept as a backup version first) or **keep the Switch's** (the cloud's stays in the version history). The PC checks this again right before saving a new version, so a list that's a few minutes old never overwrites newer saves. Nothing is overwritten without a copy in the cloud.
 
 Opened from the Album, homebrew has little memory; for games with big saves, open the homebrew menu by holding R while starting a game.
 

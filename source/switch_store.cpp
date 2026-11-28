@@ -14,16 +14,31 @@ namespace {
 // before a commit (the cloud has a backup if a later part fails).
 const size_t COMMIT_EVERY = 1 << 20;
 
-std::string game_name(uint64_t title, std::string& version) {
+bool plain_ascii(const char* s) {
+    if (!*s) return false;
+    for (; *s; s++)
+        if ((unsigned char)*s < 0x20 || (unsigned char)*s >= 0x7f) return false;
+    return true;
+}
+
+/// The game's name in the system's language, and one the console font can
+/// show (American / British English first, then any other plain-ASCII one).
+void game_names(LocalGame& g) {
     auto data = std::make_unique<NsApplicationControlData>();
     u64 size = 0;
-    if (R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_Storage, title, data.get(), sizeof(NsApplicationControlData), &size))) {
-        return "";
+    if (R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_Storage, g.title, data.get(), sizeof(NsApplicationControlData), &size))) {
+        return;
     }
+    g.version = data->nacp.display_version;
     NacpLanguageEntry* entry = nullptr;
-    if (R_FAILED(nacpGetLanguageEntry(&data->nacp, &entry)) || !entry) return "";
-    version = data->nacp.display_version;
-    return entry->name;
+    if (R_SUCCEEDED(nacpGetLanguageEntry(&data->nacp, &entry)) && entry) g.name = entry->name;
+    for (const auto& l : data->nacp.lang) {
+        if (plain_ascii(l.name)) {
+            g.display = l.name;
+            break;
+        }
+    }
+    if (g.name.empty()) g.name = g.display;
 }
 
 void walk(const std::string& dir, const std::string& rel, const std::string& prefix, Files& out, std::string& err) {
@@ -168,7 +183,7 @@ std::vector<LocalGame> SwitchStore::games() {
     std::vector<LocalGame> out;
     for (auto& [title, g] : found) {
         // Device saves alone (no account save of this user) are listed too.
-        g.name = game_name(title, g.version);
+        game_names(g);
         out.push_back(g);
     }
     return out;

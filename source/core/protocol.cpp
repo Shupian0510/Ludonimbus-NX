@@ -65,6 +65,7 @@ bool Client::hello(std::string& pc_name, bool& pairing) {
     if (!j) return false;
     pc_name = str(j, "name");
     pairing = json_is_true(json_object_get(j, "pairing"));
+    protocol = (int)json_integer_value(json_object_get(j, "protocol"));
     json_decref(j);
     if (fingerprint.empty()) fingerprint = r.fingerprint;
     return true;
@@ -90,7 +91,8 @@ bool Client::pair(const std::string& code, const std::string& device_id, const s
     return true;
 }
 
-bool Client::status(const std::vector<StatusItem>& items, const std::string& client_version, std::vector<GameStatus>& out) {
+bool Client::status(const std::vector<StatusItem>& items, const std::string& client_version, std::vector<GameStatus>& out, bool& fresh,
+                    std::string& pc_error) {
     error.clear();
     json_t* games = json_array();
     for (const auto& it : items) {
@@ -106,6 +108,13 @@ bool Client::status(const std::vector<StatusItem>& items, const std::string& cli
     json_decref(b);
     json_t* j = json_answer(r, error);
     if (!j) return false;
+    if (!json_object_get(j, "fresh")) {
+        json_decref(j);
+        error = "Ludonimbus on the PC is too old for this app: update it";
+        return false;
+    }
+    fresh = json_is_true(json_object_get(j, "fresh"));
+    pc_error = str(j, "error");
     out.clear();
     size_t i;
     json_t* g;
@@ -116,6 +125,7 @@ bool Client::status(const std::vector<StatusItem>& items, const std::string& cli
         s.name = str(g, "name");
         s.status = str(g, "status");
         s.head = snapshot_of(json_object_get(g, "head"));
+        s.pending = json_is_true(json_object_get(g, "pending"));
         out.push_back(s);
     }
     json_decref(j);
@@ -136,9 +146,36 @@ bool Client::snapshots(uint64_t title, std::vector<Snapshot>& out, std::string& 
     return true;
 }
 
-bool Client::download(uint64_t title, const std::string& id, Files& out) {
+bool Client::start_download(uint64_t title, const std::string& id, std::string& job) {
     error.clear();
-    HttpResponse r = https_request(host, port, "GET", "/nx/v1/games/" + title_hex(title) + "/snapshots/" + id, fingerprint, token, {});
+    json_t* b = json_object();
+    json_object_set_new(b, "title", json_string(title_hex(title).c_str()));
+    json_object_set_new(b, "id", json_string(id.c_str()));
+    HttpResponse r = https_request(host, port, "POST", "/nx/v1/downloads", fingerprint, token, body_of(b));
+    json_decref(b);
+    json_t* j = json_answer(r, error);
+    if (!j) return false;
+    job = str(j, "job");
+    json_decref(j);
+    if (job.empty()) error = "bad answer from the PC";
+    return !job.empty();
+}
+
+bool Client::job_state(const std::string& job, std::string& state, int& seconds) {
+    error.clear();
+    HttpResponse r = https_request(host, port, "GET", "/nx/v1/jobs/" + job, fingerprint, token, {});
+    json_t* j = json_answer(r, error);
+    if (!j) return false;
+    state = str(j, "state");
+    seconds = (int)json_integer_value(json_object_get(j, "seconds"));
+    if (state == "failed") error = str(j, "error");
+    json_decref(j);
+    return true;
+}
+
+bool Client::job_file(const std::string& job, Files& out) {
+    error.clear();
+    HttpResponse r = https_request(host, port, "GET", "/nx/v1/jobs/" + job + "/file", fingerprint, token, {});
     if (r.status != 200) {
         error = failure(r);
         return false;
@@ -146,12 +183,26 @@ bool Client::download(uint64_t title, const std::string& id, Files& out) {
     return zip_read(r.body.data(), r.body.size(), out, error);
 }
 
-bool Client::upload(uint64_t title, const Files& files, const std::string& parent, const std::string& name, bool backup, std::string& id) {
+bool Client::upload(uint64_t title, const Files& files, const std::string& parent, const std::string& name, UploadKind kind, std::string& id) {
     error.clear();
+    conflict = false;
+    conflict_head = Snapshot();
     std::string path = "/nx/v1/games/" + title_hex(title) + "/snapshots?name=" + url_encode(name);
     if (!parent.empty()) path += "&parent=" + url_encode(parent);
-    if (backup) path += "&backup=1";
+    if (kind == UploadKind::Backup) path += "&backup=1";
+    if (kind == UploadKind::Force) path += "&force=1";
     HttpResponse r = https_request(host, port, "POST", path, fingerprint, token, zip_write(files), "application/zip");
+    if (r.status == 409) {
+        json_error_t err;
+        json_t* c = json_loadb((const char*)r.body.data(), r.body.size(), 0, &err);
+        conflict = true;
+        if (c) {
+            conflict_head = snapshot_of(json_object_get(c, "head"));
+            json_decref(c);
+        }
+        error = "the cloud has a newer version";
+        return false;
+    }
     json_t* j = json_answer(r, error);
     if (!j) return false;
     id = str(j, "id");

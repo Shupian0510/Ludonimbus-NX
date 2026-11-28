@@ -75,6 +75,22 @@ std::string device_root(uint64_t title) {
     return "nxdevice-" + title_hex(title);
 }
 
+std::string ascii_only(const std::string& s) {
+    std::string out;
+    bool gap = false;
+    for (unsigned char c : s) {
+        if (c >= 0x20 && c < 0x7f) {
+            if (gap && !out.empty() && out.back() != ' ' && c != ' ') out += ' ';
+            gap = false;
+            out += (char)c;
+        } else {
+            gap = true;
+        }
+    }
+    size_t a = out.find_first_not_of(' '), b = out.find_last_not_of(' ');
+    return a == std::string::npos ? "" : out.substr(a, b - a + 1);
+}
+
 std::string url_encode(const std::string& s) {
     std::string out;
     char buf[4];

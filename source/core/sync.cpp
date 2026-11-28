@@ -1,6 +1,15 @@
 #include "sync.hpp"
 
+#include <chrono>
 #include <map>
+#include <thread>
+
+namespace {
+
+/// Give up waiting for a download after this long.
+const int DOWNLOAD_WAIT_SECONDS = 15 * 60;
+
+}  // namespace
 
 GameRecord& SyncEngine::record(uint64_t title) {
     return cfg_.games[title_hex(title) + "@" + cfg_.user];
@@ -8,27 +17,37 @@ GameRecord& SyncEngine::record(uint64_t title) {
 
 bool SyncEngine::refresh(std::vector<Row>& rows, std::string& err) {
     rows.clear();
-    std::vector<StatusItem> items;
     for (const auto& g : store_.games()) {
+        Row r;
+        r.game = g;
         Files files;
         std::string read_err;
         if (!store_.read(g.title, files, read_err)) {
-            Row r;
-            r.game = g;
+            r.readable = false;
             r.note = read_err;
-            rows.push_back(r);
-            continue;
+        } else {
+            GameRecord& rec = record(g.title);
+            r.changed = rec.fingerprint.empty() || save_fingerprint(files) != rec.fingerprint;
         }
-        GameRecord& rec = record(g.title);
-        Row r;
-        r.game = g;
-        r.changed = rec.fingerprint.empty() || save_fingerprint(files) != rec.fingerprint;
         rows.push_back(r);
-        items.push_back(StatusItem{g.title, rec.last_synced_id, r.changed});
+    }
+    return ask(rows, err);
+}
+
+bool SyncEngine::recheck(std::vector<Row>& rows, std::string& err) {
+    return ask(rows, err);
+}
+
+bool SyncEngine::ask(std::vector<Row>& rows, std::string& err) {
+    std::vector<StatusItem> items;
+    for (const auto& r : rows) {
+        if (r.readable) items.push_back(StatusItem{r.game.title, record(r.game.title).last_synced_id, r.changed});
     }
     std::vector<GameStatus> status;
-    if (!items.empty() && !client_.status(items, version_, status)) {
+    fresh_ = true;
+    if (!items.empty() && !client_.status(items, version_, status, fresh_, pc_error_)) {
         err = client_.error;
+        fresh_ = true;
         return false;
     }
     std::map<uint64_t, GameStatus> by_title;
@@ -44,7 +63,14 @@ bool SyncEngine::refresh(std::vector<Row>& rows, std::string& err) {
     return true;
 }
 
-bool SyncEngine::upload(Row& row, const std::string& parent, std::string& err) {
+bool SyncEngine::checking(const std::vector<Row>& rows) const {
+    if (!fresh_) return true;
+    for (const auto& r : rows)
+        if (r.remote.pending) return true;
+    return false;
+}
+
+bool SyncEngine::upload(Row& row, const std::string& parent, UploadKind kind, std::string& err) {
     Files files;
     if (!store_.read(row.game.title, files, err)) return false;
     if (files.empty()) {
@@ -52,8 +78,15 @@ bool SyncEngine::upload(Row& row, const std::string& parent, std::string& err) {
         return false;
     }
     std::string id;
-    if (!client_.upload(row.game.title, files, parent, row.game.name, false, id)) {
-        err = client_.error;
+    if (!client_.upload(row.game.title, files, parent, row.game.name, kind, id)) {
+        if (client_.conflict) {
+            // Someone saved a newer version since the list was loaded.
+            row.remote.status = "conflict";
+            row.remote.head = client_.conflict_head;
+            err = "The cloud has a newer version now: choose which to keep.";
+        } else {
+            err = client_.error;
+        }
         return false;
     }
     GameRecord& rec = record(row.game.title);
@@ -63,7 +96,8 @@ bool SyncEngine::upload(Row& row, const std::string& parent, std::string& err) {
     row.changed = false;
     row.remote.status = "synced";
     row.remote.head.id = id;
-    row.note = "Uploaded";
+    row.remote.pending = true;
+    row.note = "Saved on the PC, which uploads it to the cloud";
     return true;
 }
 
@@ -75,14 +109,43 @@ bool SyncEngine::download(Row& row, const std::string& id, bool always_backup, s
     // Keep this device's saves in the cloud before they are overwritten
     // (a version the cloud already has isn't stored twice).
     if (have && (always_backup || row.changed || rec.last_synced_id.empty())) {
+        if (progress) progress("Keeping this Switch's saves as a backup version");
         std::string backup_id;
-        if (!client_.upload(row.game.title, mine, rec.last_synced_id, row.game.name, true, backup_id)) {
+        if (!client_.upload(row.game.title, mine, rec.last_synced_id, row.game.name, UploadKind::Backup, backup_id)) {
             err = "couldn't keep a backup first, nothing was changed: " + client_.error;
             return false;
         }
     }
+    std::string job;
+    if (!client_.start_download(row.game.title, id, job)) {
+        err = client_.error;
+        return false;
+    }
+    for (;;) {
+        std::string state;
+        int seconds = 0;
+        if (!client_.job_state(job, state, seconds)) {
+            err = client_.error;
+            return false;
+        }
+        if (state == "done") break;
+        if (state == "failed") {
+            err = "the PC couldn't get it from the cloud: " + client_.error;
+            return false;
+        }
+        if (seconds > DOWNLOAD_WAIT_SECONDS) {
+            err = "the cloud took too long; try again later";
+            return false;
+        }
+        if (progress && !progress("Getting the save from the cloud (" + std::to_string(seconds) + " s)")) {
+            err = "Stopped waiting; sync again to try once more";
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    if (progress) progress("Writing the save");
     Files files;
-    if (!client_.download(row.game.title, id, files)) {
+    if (!client_.job_file(job, files)) {
         err = client_.error;
         return false;
     }
@@ -106,23 +169,27 @@ bool SyncEngine::sync(Row& row, Choice choice, std::string& err) {
         row.note = "Already in sync";
         return true;
     }
-    if (st == "upload" || st == "localNewer") return upload(row, record(row.game.title).last_synced_id, err);
+    if (st == "upload" || st == "localNewer") return upload(row, record(row.game.title).last_synced_id, UploadKind::Normal, err);
     if (st == "cloudNewer") return download(row, row.remote.head.id, false, err);
     if (st == "conflict") {
         if (choice == Choice::UseCloud) return download(row, row.remote.head.id, true, err);
-        // Builds on the cloud's newest version; that one stays in the history.
-        if (choice == Choice::UseDevice) return upload(row, "", err);
+        // On top of the cloud's newest version; that one stays in the history.
+        if (choice == Choice::UseDevice) return upload(row, "", UploadKind::Force, err);
         err = "both changed: choose which to keep";
         return false;
     }
-    err = row.note.empty() ? "unknown status" : row.note;
+    if (st == "checking") {
+        err = "Still checking with the cloud, try again in a moment";
+        return false;
+    }
+    err = !row.note.empty() ? row.note : !pc_error_.empty() ? "The PC can't reach the cloud: " + pc_error_ : "unknown status";
     return false;
 }
 
 bool SyncEngine::restore(Row& row, const std::string& id, std::string& err) {
     if (!download(row, id, true, err)) return false;
     // The restored saves become the newest version, so the next sync keeps them.
-    if (!upload(row, "", err)) return false;
+    if (!upload(row, "", UploadKind::Force, err)) return false;
     row.note = "Restored";
     return true;
 }
