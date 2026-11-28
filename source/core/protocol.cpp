@@ -91,66 +91,115 @@ bool Client::pair(const std::string& code, const std::string& device_id, const s
     return true;
 }
 
-bool Client::status(const std::vector<StatusItem>& items, const std::string& client_version, std::vector<GameStatus>& out, bool& fresh,
-                    std::string& pc_error) {
+bool Client::status(const std::vector<UserInfo>& users, const std::vector<StatusItem>& items, const std::string& client_version, StatusAnswer& out) {
     error.clear();
+    json_t* us = json_array();
+    for (const auto& u : users) {
+        json_t* o = json_object();
+        json_object_set_new(o, "uid", json_string(u.uid.c_str()));
+        json_object_set_new(o, "nickname", json_string(u.nickname.c_str()));
+        json_array_append_new(us, o);
+    }
     json_t* games = json_array();
     for (const auto& it : items) {
         json_t* g = json_object();
         json_object_set_new(g, "title", json_string(title_hex(it.title).c_str()));
+        json_object_set_new(g, "user", json_string(it.user.c_str()));
         if (!it.last_synced_id.empty()) json_object_set_new(g, "lastSyncedId", json_string(it.last_synced_id.c_str()));
         json_object_set_new(g, "changed", json_boolean(it.changed));
         json_array_append_new(games, g);
     }
     json_t* b = json_object();
+    json_object_set_new(b, "users", us);
     json_object_set_new(b, "games", games);
     HttpResponse r = https_request(host, port, "POST", "/nx/v1/status?client=" + url_encode(client_version), fingerprint, token, body_of(b));
     json_decref(b);
     json_t* j = json_answer(r, error);
     if (!j) return false;
-    if (!json_object_get(j, "fresh")) {
+    if (!json_object_get(j, "users")) {
         json_decref(j);
         error = "Ludonimbus on the PC is too old for this app: update it";
         return false;
     }
-    fresh = json_is_true(json_object_get(j, "fresh"));
-    pc_error = str(j, "error");
-    out.clear();
+    out = StatusAnswer();
+    out.fresh = json_is_true(json_object_get(j, "fresh"));
+    out.pc_error = str(j, "error");
+    out.device_name = str(json_object_get(j, "device"), "name");
     size_t i;
-    json_t* g;
-    json_array_foreach(json_object_get(j, "games"), i, g) {
+    json_t* v;
+    json_array_foreach(json_object_get(j, "users"), i, v) {
+        UserSetting u;
+        u.uid = str(v, "uid");
+        u.nickname = str(v, "nickname");
+        u.sync = json_is_true(json_object_get(v, "sync"));
+        u.separate = json_is_true(json_object_get(v, "separate"));
+        u.line = str(v, "line");
+        out.users.push_back(u);
+    }
+    json_array_foreach(json_object_get(j, "games"), i, v) {
         GameStatus s;
-        if (!parse_title(str(g, "title"), s.title)) continue;
-        s.key = str(g, "key");
-        s.name = str(g, "name");
-        s.status = str(g, "status");
-        s.head = snapshot_of(json_object_get(g, "head"));
-        s.pending = json_is_true(json_object_get(g, "pending"));
-        out.push_back(s);
+        if (!parse_title(str(v, "title"), s.title)) continue;
+        s.user = str(v, "user");
+        s.key = str(v, "key");
+        s.name = str(v, "name");
+        s.status = str(v, "status");
+        s.head = snapshot_of(json_object_get(v, "head"));
+        s.from = str(v, "from");
+        s.pending = json_is_true(json_object_get(v, "pending"));
+        json_t* n = json_object_get(v, "newer");
+        if (json_is_object(n)) {
+            s.has_newer = true;
+            s.newer.id = str(n, "id");
+            s.newer.label = str(n, "label");
+            s.newer.device_name = str(n, "deviceName");
+            s.newer.created_at = str(n, "createdAt");
+            s.newer.convert = json_is_true(json_object_get(n, "convert"));
+        }
+        out.games.push_back(s);
     }
     json_decref(j);
     return true;
 }
 
-bool Client::snapshots(uint64_t title, std::vector<Snapshot>& out, std::string& head_id) {
+bool Client::sources(uint64_t title, const std::string& user, Sources& out) {
     error.clear();
-    HttpResponse r = https_request(host, port, "GET", "/nx/v1/games/" + title_hex(title) + "/snapshots", fingerprint, token, {});
+    HttpResponse r = https_request(host, port, "GET", "/nx/v1/games/" + title_hex(title) + "/sources?user=" + url_encode(user), fingerprint, token, {});
     json_t* j = json_answer(r, error);
     if (!j) return false;
-    out.clear();
-    head_id = str(j, "headId");
+    out = Sources();
+    out.line = str(j, "line");
+    out.head_id = str(j, "headId");
+    out.forked = json_is_true(json_object_get(j, "forked"));
     size_t i;
     json_t* s;
-    json_array_foreach(json_object_get(j, "snapshots"), i, s) out.push_back(snapshot_of(s));
+    json_array_foreach(json_object_get(j, "items"), i, s) {
+        Source x;
+        x.id = str(s, "id");
+        x.line = str(s, "line");
+        x.group = str(s, "group");
+        x.label = str(s, "label");
+        x.device_name = str(s, "deviceName");
+        x.created_at = str(s, "createdAt");
+        x.trigger = str(s, "trigger");
+        x.file_count = (int)json_integer_value(json_object_get(s, "fileCount"));
+        x.total_size = (long long)json_integer_value(json_object_get(s, "totalSize"));
+        x.convert = json_is_true(json_object_get(s, "convert"));
+        x.head = json_is_true(json_object_get(s, "head"));
+        if (!x.id.empty()) out.items.push_back(x);
+    }
     json_decref(j);
     return true;
 }
 
-bool Client::start_download(uint64_t title, const std::string& id, std::string& job) {
+bool Client::start_download(uint64_t title, const std::string& id, const std::string& user, const std::string& line, const std::string& base,
+                            std::string& job) {
     error.clear();
     json_t* b = json_object();
     json_object_set_new(b, "title", json_string(title_hex(title).c_str()));
     json_object_set_new(b, "id", json_string(id.c_str()));
+    if (!user.empty()) json_object_set_new(b, "user", json_string(user.c_str()));
+    if (!line.empty()) json_object_set_new(b, "line", json_string(line.c_str()));
+    if (!base.empty()) json_object_set_new(b, "base", json_string(base.c_str()));
     HttpResponse r = https_request(host, port, "POST", "/nx/v1/downloads", fingerprint, token, body_of(b));
     json_decref(b);
     json_t* j = json_answer(r, error);
@@ -183,14 +232,20 @@ bool Client::job_file(const std::string& job, Files& out) {
     return zip_read(r.body.data(), r.body.size(), out, error);
 }
 
-bool Client::upload(uint64_t title, const Files& files, const std::string& parent, const std::string& name, UploadKind kind, std::string& id) {
+bool Client::upload(uint64_t title, const Files& files, const Upload& how, std::string& id) {
     error.clear();
     conflict = false;
+    forked = false;
     conflict_head = Snapshot();
-    std::string path = "/nx/v1/games/" + title_hex(title) + "/snapshots?name=" + url_encode(name);
-    if (!parent.empty()) path += "&parent=" + url_encode(parent);
-    if (kind == UploadKind::Backup) path += "&backup=1";
-    if (kind == UploadKind::Force) path += "&force=1";
+    std::string path = "/nx/v1/games/" + title_hex(title) + "/snapshots?name=" + url_encode(how.name);
+    if (!how.user.empty()) path += "&user=" + url_encode(how.user);
+    if (!how.parent.empty()) path += "&parent=" + url_encode(how.parent);
+    if (how.kind == UploadKind::Backup) path += "&backup=1";
+    if (how.kind == UploadKind::Force) path += "&force=1";
+    if (how.kind == UploadKind::Fork) path += "&fork=1";
+    if (!how.from.empty()) path += "&from=" + url_encode(how.from);
+    if (!how.from_line.empty()) path += "&fromLine=" + url_encode(how.from_line);
+    if (!how.how.empty()) path += "&how=" + url_encode(how.how);
     HttpResponse r = https_request(host, port, "POST", path, fingerprint, token, zip_write(files), "application/zip");
     if (r.status == 409) {
         json_error_t err;
@@ -206,6 +261,7 @@ bool Client::upload(uint64_t title, const Files& files, const std::string& paren
     json_t* j = json_answer(r, error);
     if (!j) return false;
     id = str(j, "id");
+    forked = json_is_true(json_object_get(j, "forked"));
     json_decref(j);
     return !id.empty();
 }

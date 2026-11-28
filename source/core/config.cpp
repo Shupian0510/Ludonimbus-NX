@@ -33,11 +33,25 @@ Config config_load(const std::string& path) {
         c.pc_name = str(j, "pcName");
         c.pc_fingerprint = str(j, "pcFingerprint");
         c.token = str(j, "token");
-        c.user = str(j, "user");
+        c.name = str(j, "name");
         const char* key;
         json_t* v;
+        json_object_foreach(json_object_get(j, "users"), key, v) {
+            UserPref u;
+            u.nickname = str(v, "nickname");
+            u.sync = !json_is_false(json_object_get(v, "sync"));
+            u.separate = json_is_true(json_object_get(v, "separate"));
+            u.line = str(v, "line");
+            c.users[key] = u;
+        }
         json_object_foreach(json_object_get(j, "games"), key, v) {
-            c.games[key] = GameRecord{str(v, "lastSyncedId"), str(v, "fingerprint")};
+            GameRecord g;
+            g.last_synced_id = str(v, "lastSyncedId");
+            g.fingerprint = str(v, "fingerprint");
+            g.undo_kept = str(v, "undoKept");
+            g.undo_from = str(v, "undoFrom");
+            g.undo_fingerprint = str(v, "undoFingerprint");
+            c.games[key] = g;
         }
         json_decref(j);
     }
@@ -59,12 +73,27 @@ bool config_save(const Config& c, const std::string& path) {
     json_object_set_new(j, "pcName", json_string(c.pc_name.c_str()));
     json_object_set_new(j, "pcFingerprint", json_string(c.pc_fingerprint.c_str()));
     json_object_set_new(j, "token", json_string(c.token.c_str()));
-    json_object_set_new(j, "user", json_string(c.user.c_str()));
+    json_object_set_new(j, "name", json_string(c.name.c_str()));
+    json_t* users = json_object();
+    for (const auto& [uid, u] : c.users) {
+        json_t* v = json_object();
+        json_object_set_new(v, "nickname", json_string(u.nickname.c_str()));
+        json_object_set_new(v, "sync", json_boolean(u.sync));
+        json_object_set_new(v, "separate", json_boolean(u.separate));
+        json_object_set_new(v, "line", json_string(u.line.c_str()));
+        json_object_set_new(users, uid.c_str(), v);
+    }
+    json_object_set_new(j, "users", users);
     json_t* games = json_object();
     for (const auto& [key, g] : c.games) {
         json_t* v = json_object();
         json_object_set_new(v, "lastSyncedId", json_string(g.last_synced_id.c_str()));
         json_object_set_new(v, "fingerprint", json_string(g.fingerprint.c_str()));
+        if (!g.undo_kept.empty()) {
+            json_object_set_new(v, "undoKept", json_string(g.undo_kept.c_str()));
+            json_object_set_new(v, "undoFrom", json_string(g.undo_from.c_str()));
+            json_object_set_new(v, "undoFingerprint", json_string(g.undo_fingerprint.c_str()));
+        }
         json_object_set_new(games, key.c_str(), v);
     }
     json_object_set_new(j, "games", games);

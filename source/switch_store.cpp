@@ -182,7 +182,8 @@ std::vector<LocalGame> SwitchStore::games() {
     fsSaveDataInfoReaderClose(&reader);
     std::vector<LocalGame> out;
     for (auto& [title, g] : found) {
-        // Device saves alone (no account save of this user) are listed too.
+        // Device saves alone (no account save of this user): for one user.
+        if (!g.account && !device_only_) continue;
         game_names(g);
         out.push_back(g);
     }

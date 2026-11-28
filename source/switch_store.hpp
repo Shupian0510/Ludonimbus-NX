@@ -1,6 +1,6 @@
-// The Switch's own save data, through libnx: the selected user's account
-// saves and the games' device saves, read and written with the normal file
-// functions on a mounted save, committed at the end.
+// The Switch's own save data, through libnx: one user's account saves and
+// the games' device saves, read and written with the normal file functions
+// on a mounted save, committed at the end.
 #pragma once
 
 #include "core/store.hpp"
@@ -18,11 +18,15 @@ bool parse_uid(const std::string& s, AccountUid& out);
 
 class SwitchStore : public SaveStore {
 public:
-    explicit SwitchStore(AccountUid user) : user_(user) {}
+    /// `device_only`: also list games that have a device save but no
+    /// account save of this user (given to one user only, so such a game is
+    /// listed once).
+    SwitchStore(AccountUid user, bool device_only) : user_(user), device_only_(device_only) {}
     std::vector<LocalGame> games() override;
     bool read(uint64_t title, Files& out, std::string& err) override;
     bool write(uint64_t title, const Files& files, std::string& err) override;
 
 private:
     AccountUid user_;
+    bool device_only_;
 };

@@ -1,14 +1,18 @@
-// Ludonimbus for the Switch (Atmosphere homebrew): syncs this Switch's saves
-// through Ludonimbus on a PC on the same network (docs/nx-protocol.md in
-// the main repository). Text-console interface for now.
+// Ludonimbus for the Switch (Atmosphere homebrew): backs up this Switch's
+// saves through Ludonimbus on a PC on the same network, and takes saves back
+// from the cloud when the user picks one (docs/nx-protocol.md in the main
+// repository). Text-console interface for now; every text is in
+// core/strings.hpp.
 #include "core/config.hpp"
 #include "core/net.hpp"
 #include "core/protocol.hpp"
+#include "core/strings.hpp"
 #include "core/sync.hpp"
 #include "switch_store.hpp"
 
 #include <cctype>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <switch.h>
 #include <vector>
@@ -16,8 +20,8 @@
 namespace {
 
 const char* CONFIG_PATH = "sdmc:/switch/ludonimbus/config.json";
-const char* VERSION = "0.1.0";
-const int VISIBLE = 30;
+const char* VERSION = "0.2.0";
+const int VISIBLE = 28;
 
 PadState pad;
 
@@ -64,7 +68,7 @@ u64 wait_keys_for(u64 ms) {
 /// Shows what a long step is doing; B stops waiting.
 bool show_progress(const std::string& what) {
     clear();
-    printf("\n  %s...\n\n  %sB stop waiting (the PC carries on)%s\n", what.c_str(), DIM, RESET);
+    printf("\n  %s...\n\n  %s%s%s\n", what.c_str(), DIM, text::STOP_WAITING, RESET);
     flush();
     padUpdate(&pad);
     return !(padGetButtons(&pad) & HidNpadButton_B);
@@ -76,23 +80,25 @@ void working(const std::string& what) {
     flush();
 }
 
-void message(const std::string& title, const std::string& text) {
+void message(const std::string& title, const std::string& body) {
     clear();
-    printf("\n  %s\n\n  %s\n\n  %sPress A to continue.%s\n", title.c_str(), text.c_str(), DIM, RESET);
+    printf("\n  %s\n\n  %s\n\n  %s%s%s\n", title.c_str(), body.c_str(), DIM, text::PRESS_A, RESET);
     flush();
     wait_keys(HidNpadButton_A | HidNpadButton_B);
 }
 
 /// Pick one of `items`; -1 when cancelled with B.
 int choose(const std::string& title, const std::vector<std::string>& items, const std::string& hint) {
-    int sel = 0;
+    int sel = 0, top = 0;
     for (;;) {
         clear();
         printf("\n  %s\n\n", title.c_str());
-        for (size_t i = 0; i < items.size(); i++) {
-            printf("  %s %s %s\n", (int)i == sel ? INVERT : "", items[i].c_str(), RESET);
+        if (sel < top) top = sel;
+        if (sel >= top + VISIBLE) top = sel - VISIBLE + 1;
+        for (int i = top; i < (int)items.size() && i < top + VISIBLE; i++) {
+            printf("  %s %s %s\n", i == sel ? INVERT : "", items[i].c_str(), RESET);
         }
-        printf("\n  %s%s%s\n\n  %sA select   B back%s\n", DIM, hint.c_str(), RESET, DIM, RESET);
+        printf("\n  %s%s%s\n\n  %s%s%s\n", DIM, hint.c_str(), RESET, DIM, text::SELECT_KEYS, RESET);
         flush();
         u64 k = wait_keys();
         if (k & (HidNpadButton_AnyUp)) sel = sel > 0 ? sel - 1 : (int)items.size() - 1;
@@ -138,33 +144,23 @@ std::string when(const std::string& iso) {
     return s + " UTC";
 }
 
-bool pick_user(Config& cfg) {
-    auto users = switch_users();
-    if (users.empty()) {
-        message("No users", "This Switch has no user accounts.");
-        return false;
-    }
-    std::vector<std::string> names;
-    for (const auto& u : users) names.push_back(u.name.empty() ? uid_hex(u.uid) : u.name);
-    int i = choose("Whose saves should Ludonimbus sync?", names, "Device saves of every game are synced too.");
-    if (i < 0) return false;
-    cfg.user = uid_hex(users[i].uid);
-    config_save(cfg, CONFIG_PATH);
-    return true;
+/// A name as the console font can show it (it has no CJK), or `fallback`.
+std::string ascii_or(const std::string& s, const std::string& fallback) {
+    std::string a = ascii_only(s);
+    return a.empty() ? fallback : a;
 }
 
 bool pair(Config& cfg) {
-    working("Looking for Ludonimbus on your network");
+    working(text::LOOKING);
     auto pcs = discover(2500);
     std::vector<std::string> items;
-    for (const auto& p : pcs) items.push_back(p.name + "  (" + p.host + ")");
-    items.push_back("Enter the PC's address...");
-    int i = choose("Pair with a PC", items,
-                   "On the PC: Ludonimbus > Settings > Switch > turn on, then 'Pair a new Switch'.");
+    for (const auto& p : pcs) items.push_back(ascii_or(p.name, "PC") + "  (" + p.host + ")");
+    items.push_back(text::ENTER_ADDRESS);
+    int i = choose(text::PAIR_TITLE, items, text::PAIR_HINT);
     if (i < 0) return false;
     FoundPc pc;
     if (i == (int)pcs.size()) {
-        if (!keyboard("The address Ludonimbus shows on the PC, e.g. 192.168.1.20", true, 15, pc.host)) return false;
+        if (!keyboard(text::ADDRESS_GUIDE, true, 15, pc.host)) return false;
         pc.port = 47716;
     } else {
         pc = pcs[i];
@@ -174,32 +170,31 @@ bool pair(Config& cfg) {
     c.port = pc.port;
     std::string name;
     bool pairing = false;
-    working("Connecting to " + pc.host);
+    working(text::connecting(pc.host));
     if (!c.hello(name, pairing)) {
-        message("Can't reach the PC", c.error);
+        message(text::CANT_REACH, c.error);
         return false;
     }
     if (c.protocol != PROTOCOL) {
-        message("Versions don't match",
-                c.protocol < PROTOCOL ? "Ludonimbus on the PC is too old for this app: update it." : "This app is too old for Ludonimbus on the PC: update it.");
+        message(text::VERSIONS_DIFFER, c.protocol < PROTOCOL ? text::PC_TOO_OLD : text::APP_TOO_OLD);
         return false;
     }
     if (!pc.fingerprint.empty() && pc.fingerprint != c.fingerprint) {
-        message("Certificate mismatch", "The PC answered with another certificate than it announced. Not paired.");
+        message(text::CERT_MISMATCH, text::CERT_MISMATCH_TEXT);
         return false;
     }
     clear();
-    printf("\n  PC: %s (%s)\n\n  Certificate: %s%s%s\n\n", name.c_str(), pc.host.c_str(), CYAN, short_fingerprint(c.fingerprint).c_str(), RESET);
-    printf("  Check that these 16 characters match the certificate fingerprint\n  Ludonimbus shows on the PC (Settings > Switch).\n\n");
-    if (!pairing) printf("  %sThe PC isn't pairing: press 'Pair a new Switch' there first.%s\n\n", YELLOW, RESET);
-    printf("  %sA they match, enter the pairing code   B cancel%s\n", DIM, RESET);
+    printf("\n  PC: %s (%s)\n\n  Certificate: %s%s%s\n\n", ascii_or(name, "PC").c_str(), pc.host.c_str(), CYAN, short_fingerprint(c.fingerprint).c_str(), RESET);
+    printf("  %s\n\n", text::CHECK_FINGERPRINT);
+    if (!pairing) printf("  %s%s%s\n\n", YELLOW, text::NOT_PAIRING, RESET);
+    printf("  %s%s%s\n", DIM, text::PAIR_KEYS, RESET);
     flush();
     if (!(wait_keys(HidNpadButton_A | HidNpadButton_B) & HidNpadButton_A)) return false;
     std::string code;
-    if (!keyboard("The 6-digit pairing code shown on the PC", true, 6, code)) return false;
-    working("Pairing");
+    if (!keyboard(text::CODE_GUIDE, true, 6, code)) return false;
+    working(text::PAIRING);
     if (!c.pair(code, cfg.device_id, cfg.device_name, name)) {
-        message("Not paired", c.error);
+        message(text::NOT_PAIRED, c.error);
         return false;
     }
     cfg.pc_host = pc.host;
@@ -208,11 +203,11 @@ bool pair(Config& cfg) {
     cfg.pc_fingerprint = c.fingerprint;
     cfg.token = c.token;
     config_save(cfg, CONFIG_PATH);
-    message("Paired", "This Switch now syncs through " + name + ".");
+    message(text::PAIRED, text::paired_with(ascii_or(name, "the PC")));
     return true;
 }
 
-/// The game's name as the console font can show it (it has no CJK).
+/// The game's name as the console font can show it.
 std::string shown(const Row& r) {
     if (!r.game.display.empty()) return r.game.display;
     std::string a = ascii_only(r.game.name);
@@ -221,81 +216,125 @@ std::string shown(const Row& r) {
     return letters >= 3 ? a : title_hex(r.game.title);
 }
 
-const char* status_text(const Row& r, const char** color) {
-    const std::string& s = r.remote.status;
-    if (!r.readable) return *color = RED, "can't read";
-    if (s == "synced" && r.remote.pending) return *color = CYAN, "uploading...";
-    if (s == "synced") return *color = GREEN, "synced";
-    if (s == "checking") return *color = DIM, "checking...";
-    if (s == "unknown") return *color = RED, "can't check";
-    if (s == "localNewer") return *color = YELLOW, "newer here";
-    if (s == "cloudNewer") return *color = YELLOW, "newer in cloud";
-    if (s == "conflict") return *color = RED, "both changed";
-    if (s == "upload") return *color = CYAN, "not in cloud yet";
-    return *color = RED, r.note.empty() ? "?" : "error";
+/// What another version is, for the user: `Ryujinx on DESKTOP`.
+std::string newer_what(const Newer& n) {
+    std::string dev = ascii_only(n.device_name);
+    return ascii_or(n.label, "PC") + (dev.empty() ? "" : " on " + dev);
 }
 
-/// Sync one game; on a conflict (also one found while uploading) ask which
-/// to keep. False when cancelled.
-bool sync_row(SyncEngine& eng, Row& r) {
-    for (int round = 0; round < 2; round++) {
-        Choice choice = Choice::Auto;
-        if (r.remote.status == "conflict") {
-            clear();
-            printf("\n  %s\n\n  Both this Switch and the cloud have new saves of this game.\n", shown(r).c_str());
-            printf("  Cloud: %s, %s\n\n", ascii_only(r.remote.head.device_name).c_str(), when(r.remote.head.created_at).c_str());
-            printf("  A use the cloud's  (this Switch's saves are kept as a backup version)\n");
-            printf("  X keep this Switch's  (the cloud's stays in the version history)\n");
-            printf("  B cancel\n");
-            flush();
-            u64 k = wait_keys(HidNpadButton_A | HidNpadButton_X | HidNpadButton_B);
-            if (k & HidNpadButton_B) return false;
-            choice = (k & HidNpadButton_A) ? Choice::UseCloud : Choice::UseDevice;
-        }
-        working("Syncing " + shown(r));
-        std::string err;
-        if (eng.sync(r, choice, err)) return true;
-        r.note = err;
-        // The cloud moved on since the list was loaded: ask now.
-        if (!(choice == Choice::Auto && r.remote.status == "conflict")) return true;
-    }
-    return true;
+/// The status in the list.
+std::string status_text(const Row& r, const char** color) {
+    const GameStatus& g = r.remote;
+    const std::string& s = g.status;
+    if (!r.readable) return *color = RED, text::CANT_READ;
+    if (s == "checking") return *color = DIM, text::CHECKING;
+    if (s == "unknown") return *color = RED, text::CANT_CHECK;
+    if (s == "upload") return *color = CYAN, text::NOT_BACKED_UP;
+    if (s == "localNewer") return *color = YELLOW, text::SWITCH_NEWER;
+    if (s == "conflict") return *color = RED, text::BOTH_CHANGED;
+    if (s == "cloudNewer" && g.from == "switch") return *color = YELLOW, text::newer_on(ascii_or(g.head.device_name, "Switch"));
+    if (s == "cloudNewer") return *color = YELLOW, text::CLOUD_NEWER;
+    if (s == "synced" && g.pending) return *color = CYAN, text::UPLOADING;
+    if (s == "synced" && g.has_newer) return *color = YELLOW, text::newer_on(ascii_or(g.newer.label, "PC"));
+    if (s == "synced") return *color = GREEN, text::BACKED_UP;
+    return *color = RED, r.note.empty() ? "?" : text::STATUS_ERROR;
 }
 
-void versions(Client& c, SyncEngine& eng, Row& r) {
-    working("Getting the versions of " + shown(r));
-    std::vector<Snapshot> list;
-    std::string head;
-    if (!c.snapshots(r.game.title, list, head)) {
-        message("Can't get the versions", c.error);
+/// The line under the list for the selected game: what happened last, or
+/// what its status means.
+std::string status_long(const Row& r) {
+    if (!r.note.empty()) return r.note;
+    const GameStatus& g = r.remote;
+    if (g.status == "cloudNewer" && g.from == "switch") return text::other_switch_newer(ascii_or(g.head.device_name, "Switch"));
+    if (g.status == "cloudNewer") return text::CLOUD_NEWER_LONG;
+    if (g.status == "conflict") return text::BOTH_CHANGED_LONG;
+    if (g.status == "synced" && g.has_newer) return text::pc_newer(newer_what(g.newer));
+    return "";
+}
+
+/// One save to take, as a line of the menu.
+std::string source_line(const Source& s, const std::string& what) {
+    char line[200];
+    snprintf(line, sizeof line, "%-30.30s %s %3d files%s%s", what.c_str(), when(s.created_at).c_str(), s.file_count, s.head ? "  " : "",
+             s.head ? text::NEWEST : "");
+    std::string out = line;
+    if (s.convert) out += std::string("  [") + text::NEEDS_CONVERSION + "]";
+    return out;
+}
+
+/// X: pick a save of this game from the cloud, confirm, write it.
+void take(SyncEngine& eng, Row& r) {
+    working(text::take_title(shown(r)));
+    Sources list;
+    std::string err;
+    if (!eng.sources(r, list, err)) {
+        message(text::NOT_TAKEN, err);
         return;
     }
-    if (list.empty()) {
-        message(shown(r), "The cloud has no versions of this game yet.");
-        return;
-    }
+    // This Switch's newest, the kept ones, other Switches', other versions';
+    // the automatic ones folded into one entry.
     std::vector<std::string> items;
-    for (const auto& s : list) {
-        char line[160];
-        snprintf(line, sizeof line, "%s  %-16.16s %3d files%s%s", when(s.created_at).c_str(), ascii_only(s.device_name).c_str(), s.file_count,
-                 s.id == head ? "  (newest)" : "", s.trigger == "pre-restore" || s.trigger == "conflict-keep" ? "  (backup)" : "");
-        items.push_back(line);
+    std::vector<int> index;  // item of each entry; -1 the folded ones
+    std::vector<int> older;
+    for (const char* group : {"this", "kept", "switch", "platform"}) {
+        for (size_t i = 0; i < list.items.size(); i++) {
+            const Source& s = list.items[i];
+            if (s.group != group) continue;
+            std::string label = ascii_or(s.label, ascii_or(s.device_name, "?"));
+            std::string what = s.group == std::string("this")     ? text::GROUP_THIS
+                               : s.group == std::string("kept")   ? std::string(text::GROUP_KEPT) + ": " + label
+                               : s.group == std::string("switch") ? std::string(text::GROUP_SWITCH) + ": " + label
+                                                                  : label + " (" + ascii_or(s.device_name, "PC") + ")";
+            items.push_back(source_line(s, what));
+            index.push_back((int)i);
+        }
     }
-    int i = choose(shown(r) + ": versions", items, "Restoring keeps this Switch's current saves in the cloud first.");
-    if (i < 0) return;
+    for (size_t i = 0; i < list.items.size(); i++)
+        if (list.items[i].group == "auto") older.push_back((int)i);
+    if (!older.empty()) {
+        items.push_back(text::group_auto(older.size()));
+        index.push_back(-1);
+    }
+    if (items.empty()) {
+        message(shown(r), text::NO_SAVES);
+        return;
+    }
+    int pick = choose(text::take_title(shown(r)), items, text::TAKE_HINT);
+    if (pick < 0) return;
+    int item = index[pick];
+    if (item < 0) {
+        std::vector<std::string> rest;
+        for (int i : older) rest.push_back(source_line(list.items[i], ascii_or(list.items[i].device_name, "?")));
+        int j = choose(text::take_title(shown(r)), rest, text::TAKE_HINT);
+        if (j < 0) return;
+        item = older[j];
+    }
+    const Source& s = list.items[item];
+    std::string label = ascii_or(s.label, ascii_or(s.device_name, "?"));
     clear();
-    printf("\n  Restore the version of %s saved by %s?\n\n  %sA restore   B cancel%s\n", when(list[i].created_at).c_str(), ascii_only(list[i].device_name).c_str(), DIM, RESET);
+    printf("\n  %s\n\n  %s, %s\n\n", shown(r).c_str(), label.c_str(), when(s.created_at).c_str());
+    printf("  %s\n", text::CONFIRM_OVERWRITE);
+    if (s.convert) printf("  %s\n", text::converted_by_rule(label).c_str());
+    printf("\n  %s%s%s\n", DIM, text::CONFIRM_KEYS, RESET);
     flush();
     if (!(wait_keys(HidNpadButton_A | HidNpadButton_B) & HidNpadButton_A)) return;
-    working("Restoring");
-    std::string err;
-    if (!eng.restore(r, list[i].id, err)) message("Not restored", err);
+    working(text::KEEPING);
+    if (!eng.take(r, list, s, err)) {
+        r.note = err;
+        message(text::NOT_TAKEN, err);
+    }
 }
 
 void refresh(SyncEngine& eng, std::vector<Row>& rows, std::string& status) {
-    working("Reading saves and asking the PC");
+    working(text::READING);
     std::string err;
     status = eng.refresh(rows, err) ? "" : err;
+}
+
+std::vector<UserInfo> users() {
+    std::vector<UserInfo> out;
+    for (const auto& u : switch_users()) out.push_back(UserInfo{uid_hex(u.uid), u.name});
+    return out;
 }
 
 }  // namespace
@@ -310,17 +349,17 @@ int main(int argc, char** argv) {
     bool applet = appletGetAppletType() != AppletType_Application;
 
     Config cfg = config_load(CONFIG_PATH);
-    AccountUid uid;
-    bool ok = (parse_uid(cfg.user, uid) || (pick_user(cfg) && parse_uid(cfg.user, uid))) && (cfg.paired() || pair(cfg));
-
-    if (ok) {
+    if (cfg.paired() || pair(cfg)) {
         Client client;
         client.host = cfg.pc_host;
         client.port = cfg.pc_port;
         client.fingerprint = cfg.pc_fingerprint;
         client.token = cfg.token;
-        SwitchStore store(uid);
-        SyncEngine eng(client, store, cfg, CONFIG_PATH, VERSION);
+        SyncEngine eng(client, cfg, CONFIG_PATH, VERSION, users, [](const std::string& uid, bool first) -> std::unique_ptr<SaveStore> {
+            AccountUid u{};
+            parse_uid(uid, u);
+            return std::make_unique<SwitchStore>(u, first);
+        });
         eng.progress = show_progress;
         std::vector<Row> rows;
         std::string status;
@@ -328,24 +367,38 @@ int main(int argc, char** argv) {
         int sel = 0, top = 0;
         while (appletMainLoop()) {
             clear();
-            printf("\n  %sLudonimbus %s%s   PC: %s (%s)\n", CYAN, VERSION, RESET, ascii_only(cfg.pc_name).c_str(), cfg.pc_host.c_str());
+            std::string me = ascii_or(cfg.name.empty() ? cfg.device_name : cfg.name, "Switch");
+            printf("\n  %sLudonimbus %s%s   %s   PC: %s (%s)\n", CYAN, VERSION, RESET, me.c_str(), ascii_or(cfg.pc_name, "PC").c_str(), cfg.pc_host.c_str());
+            Row* replaced = nullptr;
+            for (auto& r : rows)
+                if (r.game.title == eng.last_title && r.user == eng.last_user) replaced = &r;
+            if (!eng.last_replaced.empty() && replaced && eng.can_undo(*replaced)) {
+                printf("  %s%s   %s%s\n", YELLOW, eng.last_replaced.substr(0, 60).c_str(), text::KEY_UNDO, RESET);
+            }
             printf("  -------------------------------------------------------------------------\n");
-            if (rows.empty()) printf("\n  No saves found for this user.\n");
+            if (rows.empty()) printf("\n  %s\n", text::NO_SAVES_HERE);
             if (sel >= (int)rows.size()) sel = rows.empty() ? 0 : (int)rows.size() - 1;
             if (sel < top) top = sel;
             if (sel >= top + VISIBLE) top = sel - VISIBLE + 1;
+            bool several = eng.several_users();
             for (int i = top; i < (int)rows.size() && i < top + VISIBLE; i++) {
                 const char* color;
-                const char* st = status_text(rows[i], &color);
-                printf("  %s %-52.52s %s%-16s%s %s\n", i == sel ? INVERT : "", shown(rows[i]).c_str(), color, st, RESET, i == sel ? "" : "");
+                std::string st = status_text(rows[i], &color);
+                std::string name = shown(rows[i]);
+                if (several) name = "[" + ascii_or(rows[i].nickname, "?").substr(0, 10) + "] " + name;
+                printf("  %s %-50.50s %s%-20.20s%s\n", i == sel ? INVERT : "", name.c_str(), color, st.c_str(), RESET);
             }
             printf("  -------------------------------------------------------------------------\n");
-            if (!rows.empty() && !rows[sel].note.empty()) printf("  %s\n", rows[sel].note.substr(0, 76).c_str());
+            if (!rows.empty()) {
+                std::string line = status_long(rows[sel]);
+                if (!line.empty()) printf("  %s\n", line.substr(0, 76).c_str());
+            }
             if (!status.empty()) printf("  %s%s%s\n", RED, status.substr(0, 76).c_str(), RESET);
-            if (!eng.pc_error().empty()) printf("  %sThe PC can't reach the cloud: %s%s\n", RED, eng.pc_error().substr(0, 48).c_str(), RESET);
-            else if (eng.checking(rows)) printf("  %sThe PC is checking with the cloud / uploading...%s\n", DIM, RESET);
-            printf("  %sA sync  Y sync all  X versions  R refresh  - settings  + exit%s\n", DIM, RESET);
-            if (applet) printf("  %sAlbum mode: memory is limited. For big saves, open Ludonimbus by holding R\n  while starting a game.%s\n", DIM, RESET);
+            if (!eng.pc_error().empty()) printf("  %s%s%s%s\n", RED, text::PC_CANT_REACH, eng.pc_error().substr(0, 44).c_str(), RESET);
+            else if (eng.checking(rows)) printf("  %s%s%s\n", DIM, text::PC_CHECKING, RESET);
+            bool undo_here = !rows.empty() && eng.can_undo(rows[sel]);
+            printf("  %s%s%s%s\n", DIM, text::KEYS, undo_here ? (std::string("  ") + text::KEY_UNDO).c_str() : "", RESET);
+            if (applet) printf("  %s%s%s\n", DIM, text::ALBUM, RESET);
             flush();
 
             // While the PC is still checking or uploading, ask again every
@@ -360,34 +413,40 @@ int main(int argc, char** argv) {
             if (k & HidNpadButton_AnyUp && sel > 0) sel--;
             if (k & HidNpadButton_AnyDown && sel + 1 < (int)rows.size()) sel++;
             if (k & HidNpadButton_R) refresh(eng, rows, status);
-            if (k & HidNpadButton_A && !rows.empty()) sync_row(eng, rows[sel]);
-            if (k & HidNpadButton_X && !rows.empty()) versions(client, eng, rows[sel]);
+            if (k & HidNpadButton_A && !rows.empty()) {
+                working(text::backing_up(shown(rows[sel])));
+                std::string err;
+                if (!eng.backup(rows[sel], err)) rows[sel].note = err;
+            }
+            if (k & HidNpadButton_X && !rows.empty()) take(eng, rows[sel]);
+            if (k & HidNpadButton_L && !rows.empty() && eng.can_undo(rows[sel])) {
+                working(text::UNDOING);
+                std::string err;
+                if (!eng.undo(rows[sel], err)) rows[sel].note = err;
+            }
             if (k & HidNpadButton_Y) {
-                int done = 0, skipped = 0;
+                int done = 0, failed = 0;
                 for (auto& r : rows) {
                     const std::string& st = r.remote.status;
-                    if (st != "upload" && st != "localNewer" && st != "cloudNewer") {
-                        skipped += st == "conflict";
-                        continue;
-                    }
-                    working("Syncing " + shown(r));
+                    if (!r.readable || !(st == "upload" || st == "localNewer" || st == "conflict")) continue;
+                    working(text::backing_up(shown(r)));
                     std::string err;
-                    if (eng.sync(r, Choice::Auto, err)) done++;
-                    else r.note = err;
+                    if (eng.backup(r, err)) {
+                        done++;
+                    } else {
+                        r.note = err;
+                        failed++;
+                    }
                 }
-                status = std::to_string(done) + " synced" + (skipped ? ", " + std::to_string(skipped) + " with both sides changed (choose one by one)" : "");
+                status = text::backed_up_all(done, failed);
             }
             if (k & HidNpadButton_Minus) {
-                int i = choose("Settings", {"Pair with another PC", "Change user", "Back"}, "Device id: " + cfg.device_id);
+                int i = choose(text::SETTINGS, {text::PAIR_ANOTHER, text::BACK}, text::settings_hint(cfg.device_id));
                 if (i == 0 && pair(cfg)) {
                     client.host = cfg.pc_host;
                     client.port = cfg.pc_port;
                     client.fingerprint = cfg.pc_fingerprint;
                     client.token = cfg.token;
-                    refresh(eng, rows, status);
-                }
-                if (i == 1 && pick_user(cfg) && parse_uid(cfg.user, uid)) {
-                    store = SwitchStore(uid);
                     refresh(eng, rows, status);
                 }
             }
