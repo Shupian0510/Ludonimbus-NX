@@ -58,9 +58,22 @@ static json_t* json_answer(const HttpResponse& r, std::string& error) {
     return j;
 }
 
-bool Client::hello(std::string& pc_name, bool& pairing) {
+std::string upload_query(const Upload& how) {
+    std::string q = "name=" + url_encode(how.name);
+    if (!how.user.empty()) q += "&user=" + url_encode(how.user);
+    if (!how.parent.empty()) q += "&parent=" + url_encode(how.parent);
+    if (how.kind == UploadKind::Backup) q += "&backup=1";
+    if (how.kind == UploadKind::Force) q += "&force=1";
+    if (how.kind == UploadKind::Fork) q += "&fork=1";
+    if (!how.from.empty()) q += "&from=" + url_encode(how.from);
+    if (!how.from_line.empty()) q += "&fromLine=" + url_encode(how.from_line);
+    if (!how.how.empty()) q += "&how=" + url_encode(how.how);
+    return q;
+}
+
+bool Client::hello(std::string& pc_name, bool& pairing, int connect_ms) {
     error.clear();
-    HttpResponse r = https_request(host, port, "GET", "/nx/v1/hello", fingerprint, "", {});
+    HttpResponse r = https_request(host, port, "GET", "/nx/v1/hello", fingerprint, "", {}, "application/json", connect_ms);
     json_t* j = json_answer(r, error);
     if (!j) return false;
     pc_name = str(j, "name");
@@ -237,15 +250,7 @@ bool Client::upload(uint64_t title, const Files& files, const Upload& how, std::
     conflict = false;
     forked = false;
     conflict_head = Snapshot();
-    std::string path = "/nx/v1/games/" + title_hex(title) + "/snapshots?name=" + url_encode(how.name);
-    if (!how.user.empty()) path += "&user=" + url_encode(how.user);
-    if (!how.parent.empty()) path += "&parent=" + url_encode(how.parent);
-    if (how.kind == UploadKind::Backup) path += "&backup=1";
-    if (how.kind == UploadKind::Force) path += "&force=1";
-    if (how.kind == UploadKind::Fork) path += "&fork=1";
-    if (!how.from.empty()) path += "&from=" + url_encode(how.from);
-    if (!how.from_line.empty()) path += "&fromLine=" + url_encode(how.from_line);
-    if (!how.how.empty()) path += "&how=" + url_encode(how.how);
+    std::string path = "/nx/v1/games/" + title_hex(title) + "/snapshots?" + upload_query(how);
     HttpResponse r = https_request(host, port, "POST", path, fingerprint, token, zip_write(files), "application/zip");
     if (r.status == 409) {
         json_error_t err;
@@ -264,4 +269,54 @@ bool Client::upload(uint64_t title, const Files& files, const Upload& how, std::
     forked = json_is_true(json_object_get(j, "forked"));
     json_decref(j);
     return !id.empty();
+}
+
+bool parse_inbox_results(json_t* files, std::map<std::string, InboxResult>& out) {
+    out.clear();
+    const char* name;
+    json_t* v;
+    json_object_foreach(files, name, v) {
+        InboxResult r;
+        r.ok = json_is_true(json_object_get(v, "ok"));
+        r.id = str(v, "id");
+        r.error = str(v, "error");
+        out[name] = r;
+    }
+    return true;
+}
+
+bool Client::inbox(std::map<std::string, InboxResult>& out) {
+    error.clear();
+    out.clear();
+    // A PC of protocol 3 has no inboxes.
+    if (protocol && protocol < 4) return true;
+    HttpResponse r = https_request(host, port, "POST", "/nx/v1/inbox", fingerprint, token, {});
+    json_t* j = json_answer(r, error);
+    if (!j) return false;
+    parse_inbox_results(json_object_get(j, "files"), out);
+    json_decref(j);
+    return true;
+}
+
+CloudAnswer Client::cloud_settings(std::string& json) {
+    error.clear();
+    if (protocol && protocol < 4) return CloudAnswer::TooOld;
+    HttpResponse r = https_request(host, port, "GET", "/nx/v1/cloud", fingerprint, token, {});
+    if (r.status == 200) {
+        json = r.text();
+        return CloudAnswer::Given;
+    }
+    error = failure(r);
+    if (r.status == 403) return CloudAnswer::Off;
+    if (r.status == 409) {
+        json_error_t err;
+        json_t* j = json_loadb((const char*)r.body.data(), r.body.size(), 0, &err);
+        if (j) {
+            error = str(j, "error");
+            json_decref(j);
+        }
+        return CloudAnswer::Unsupported;
+    }
+    if (r.status == 404) return CloudAnswer::TooOld;
+    return CloudAnswer::Failed;
 }

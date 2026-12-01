@@ -1,5 +1,7 @@
 #include "switch_store.hpp"
 
+#include "core/strings.hpp"
+
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -13,6 +15,8 @@ namespace {
 // Commit after this much written: a save's journal holds only so much
 // before a commit (the cloud has a backup if a later part fails).
 const size_t COMMIT_EVERY = 1 << 20;
+// Save data is kept in blocks of this size.
+const s64 BLOCK = 0x4000;
 
 bool plain_ascii(const char* s) {
     if (!*s) return false;
@@ -21,14 +25,28 @@ bool plain_ascii(const char* s) {
     return true;
 }
 
-/// The game's name in the system's language, and one the console font can
-/// show (American / British English first, then any other plain-ASCII one).
-void game_names(LocalGame& g) {
+std::string result_text(Result rc) {
+    char buf[32];
+    snprintf(buf, sizeof buf, "%04d-%04d", 2000 + R_MODULE(rc), R_DESCRIPTION(rc));
+    return buf;
+}
+
+/// The game's control data: names, save sizes, icon.
+std::unique_ptr<NsApplicationControlData> control_data(uint64_t title, u64& size) {
     auto data = std::make_unique<NsApplicationControlData>();
-    u64 size = 0;
-    if (R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_Storage, g.title, data.get(), sizeof(NsApplicationControlData), &size))) {
-        return;
+    size = 0;
+    if (R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_Storage, title, data.get(), sizeof(NsApplicationControlData), &size))) {
+        return nullptr;
     }
+    return data;
+}
+
+/// The game's name in the system's language, one plain-ASCII one (for the
+/// PC's logs), its version and its icon.
+void game_info(LocalGame& g) {
+    u64 size = 0;
+    auto data = control_data(g.title, size);
+    if (!data) return;
     g.version = data->nacp.display_version;
     NacpLanguageEntry* entry = nullptr;
     if (R_SUCCEEDED(nacpGetLanguageEntry(&data->nacp, &entry)) && entry) g.name = entry->name;
@@ -39,6 +57,7 @@ void game_names(LocalGame& g) {
         }
     }
     if (g.name.empty()) g.name = g.display;
+    if (size > sizeof(NacpStruct)) g.icon.assign(data->icon, data->icon + (size - sizeof(NacpStruct)));
 }
 
 void walk(const std::string& dir, const std::string& rel, const std::string& prefix, Files& out, std::string& err) {
@@ -96,6 +115,87 @@ void make_parents(const std::string& path) {
     }
 }
 
+/// The save of a game for a user (account saves) or for the console
+/// (device saves), from the system's list.
+bool find_save(uint64_t title, const AccountUid& uid, FsSaveDataType type, FsSaveDataInfo& out) {
+    FsSaveDataInfoReader reader;
+    if (R_FAILED(fsOpenSaveDataInfoReader(&reader, FsSaveDataSpaceId_User))) return false;
+    FsSaveDataInfo info;
+    s64 total = 0;
+    bool found = false;
+    while (!found && R_SUCCEEDED(fsSaveDataInfoReaderRead(&reader, &info, 1, &total)) && total > 0) {
+        if (info.application_id != title || info.save_data_type != type) continue;
+        if (type == FsSaveDataType_Account && (info.uid.uid[0] != uid.uid[0] || info.uid.uid[1] != uid.uid[1])) continue;
+        out = info;
+        found = true;
+    }
+    fsSaveDataInfoReaderClose(&reader);
+    return found;
+}
+
+/// Make the save the game would make when started for the first time,
+/// with the sizes from its control data.
+bool create_save(uint64_t title, const AccountUid& uid, FsSaveDataType type, std::string& err) {
+    u64 size = 0;
+    auto data = control_data(title, size);
+    if (!data) {
+        err = text::tr("no_control_data", "This game isn't installed, so it has no save to write into: install it first");
+        return false;
+    }
+    const NacpStruct& nacp = data->nacp;
+    FsSaveDataAttribute attr{};
+    attr.application_id = title;
+    if (type == FsSaveDataType_Account) attr.uid = uid;
+    attr.save_data_type = type;
+    FsSaveDataCreationInfo crt{};
+    crt.save_data_size = (s64)(type == FsSaveDataType_Account ? nacp.user_account_save_data_size : nacp.device_save_data_size);
+    crt.journal_size = (s64)(type == FsSaveDataType_Account ? nacp.user_account_save_data_journal_size : nacp.device_save_data_journal_size);
+    crt.available_size = 0x4000;
+    crt.owner_id = nacp.save_data_owner_id;
+    crt.save_data_space_id = FsSaveDataSpaceId_User;
+    if (crt.save_data_size <= 0) {
+        err = text::tr("no_such_save", "This game keeps no save of this kind on a Switch");
+        return false;
+    }
+    FsSaveDataMetaInfo meta{};
+    meta.size = 0x40060;
+    meta.type = FsSaveDataMetaType_Thumbnail;
+    Result rc = fsCreateSaveDataFileSystem(&attr, &crt, &meta);
+    if (R_FAILED(rc)) {
+        err = text::tr("cant_create_save", "Couldn't make a save for this game: ") + result_text(rc);
+        return false;
+    }
+    return true;
+}
+
+/// What `files` under `prefix` take in a save: whole blocks, a block per
+/// entry, and room to spare.
+s64 room_for(const std::string& prefix, const Files& files) {
+    s64 need = 0x100000;
+    for (const auto& f : files) {
+        if (f.first.rfind(prefix, 0) != 0) continue;
+        need += ((s64)f.second.size() + BLOCK - 1) / BLOCK * BLOCK + BLOCK;
+    }
+    return need;
+}
+
+/// Make sure the save exists and has room for `need` bytes (it isn't
+/// mounted here). A save that can't be made bigger is written all the same;
+/// the write says if it doesn't fit.
+bool prepare(uint64_t title, const AccountUid& uid, FsSaveDataType type, s64 need, std::string& err) {
+    FsSaveDataInfo info;
+    if (!find_save(title, uid, type, info)) {
+        if (!create_save(title, uid, type, err)) return false;
+        if (!find_save(title, uid, type, info)) return true;
+    }
+    FsSaveDataExtraData extra{};
+    if (R_FAILED(fsReadSaveDataFileSystemExtraDataBySaveDataSpaceId(&extra, sizeof extra, FsSaveDataSpaceId_User, info.save_data_id))) return true;
+    if (extra.data_size >= need) return true;
+    s64 size = (need + 0xFFFFF) / 0x100000 * 0x100000;
+    fsExtendSaveDataFileSystem(FsSaveDataSpaceId_User, info.save_data_id, size, extra.journal_size);
+    return true;
+}
+
 /// Write the files under `prefix` into the save mounted as `dev`.
 bool write_into(const char* dev, const std::string& prefix, const Files& files, std::string& err) {
     std::string root = std::string(dev) + ":";
@@ -113,7 +213,7 @@ bool write_into(const char* dev, const std::string& prefix, const Files& files, 
         size_t put = f.second.empty() ? 0 : fwrite(f.second.data(), 1, f.second.size(), out);
         fclose(out);
         if (put != f.second.size()) {
-            err = "the save is too small for " + f.first + " (making saves bigger isn't supported yet)";
+            err = text::tr("save_too_small", "The save has no room for ") + f.first;
             return false;
         }
         since_commit += put;
@@ -170,8 +270,8 @@ std::vector<LocalGame> SwitchStore::games() {
     FsSaveDataInfo info;
     s64 total = 0;
     while (R_SUCCEEDED(fsSaveDataInfoReaderRead(&reader, &info, 1, &total)) && total > 0) {
-        bool account = info.save_data_type == FsSaveDataType_Account && accountUidIsValid(&info.uid) &&
-                       info.uid.uid[0] == user_.uid[0] && info.uid.uid[1] == user_.uid[1];
+        bool account = info.save_data_type == FsSaveDataType_Account && accountUidIsValid(&info.uid) && info.uid.uid[0] == user_.uid[0] &&
+                       info.uid.uid[1] == user_.uid[1];
         bool device = info.save_data_type == FsSaveDataType_Device;
         if (!account && !device) continue;
         LocalGame& g = found[info.application_id];
@@ -184,7 +284,7 @@ std::vector<LocalGame> SwitchStore::games() {
     for (auto& [title, g] : found) {
         // Device saves alone (no account save of this user): for one user.
         if (!g.account && !device_only_) continue;
-        game_names(g);
+        game_info(g);
         out.push_back(g);
     }
     return out;
@@ -212,8 +312,10 @@ bool SwitchStore::write(uint64_t title, const Files& files, std::string& err) {
         has_dev |= f.first.rfind(dev, 0) == 0;
     }
     if (has_acct) {
-        if (R_FAILED(fsdevMountSaveData("lnsave", title, user_))) {
-            err = "this user has no save of this game yet: start the game once, then sync again";
+        if (!prepare(title, user_, FsSaveDataType_Account, room_for(acct, files), err)) return false;
+        Result rc = fsdevMountSaveData("lnsave", title, user_);
+        if (R_FAILED(rc)) {
+            err = text::tr("cant_open_save", "Couldn't open this game's save (is the game running?): ") + result_text(rc);
             return false;
         }
         bool ok = write_into("lnsave", acct, files, err);
@@ -221,8 +323,11 @@ bool SwitchStore::write(uint64_t title, const Files& files, std::string& err) {
         if (!ok) return false;
     }
     if (has_dev) {
-        if (R_FAILED(fsdevMountDeviceSaveData("lndev", title))) {
-            err = "this game has no device save here yet: start the game once, then sync again";
+        AccountUid none{};
+        if (!prepare(title, none, FsSaveDataType_Device, room_for(dev, files), err)) return false;
+        Result rc = fsdevMountDeviceSaveData("lndev", title);
+        if (R_FAILED(rc)) {
+            err = text::tr("cant_open_save", "Couldn't open this game's save (is the game running?): ") + result_text(rc);
             return false;
         }
         bool ok = write_into("lndev", dev, files, err);

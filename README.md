@@ -1,56 +1,69 @@
 # Ludonimbus for Switch
 
-Homebrew for Switch consoles running Atmosphère: backs up your Switch saves to your own cloud through [Ludonimbus](https://github.com/Shupian0510/Ludonimbus) on a PC on the same network, and takes them back when you choose. The PC takes care of the cloud (Google Drive, WebDAV, S3, Baidu, Quark…) and the version history. Several Switches share saves per player, and you can take the save of the same game from Ryujinx or Eden on a PC (or, for games with a cross-platform rule such as Stardew Valley, from the PC version).
+Homebrew for Switch consoles running Atmosphère: backs up your Switch saves to your own cloud through [Ludonimbus](https://github.com/Shupian0510/Ludonimbus) on your PC, and takes them back when you choose. With the PC off, it can back up straight to the cloud too. Several Switches share saves per player, and you can take the save of the same game from Ryujinx or Eden on a PC (or, for games with a cross-platform rule such as Stardew Valley, from the PC version).
 
-> Early preview. Back up your saves before trying it, and use it on emuMMC.
+It looks and works like the Switch's own menus, in the system's language (English and Chinese for now).
+
+> Preview. Back up your saves before trying it, and use it on emuMMC.
 
 ## Setup
 
 1. **On the PC**: Ludonimbus 1.0 or later → Settings → Switch → turn on **Allow Switch connections**. When Windows asks whether Ludonimbus may use the network, choose **Private networks**.
 2. **On the Switch**: copy `ludonimbus.nro` to `sdmc:/switch/` and open it from the homebrew menu.
-3. Pick the PC from the list (or enter its address), check that the 16-character certificate fingerprint matches the one on the PC's Switch settings, press **Pair a new Switch** on the PC and type its 6-digit code on the Switch.
+3. Pick the PC from the list (or enter its address), check that the 16-character certificate fingerprint matches the one in the PC's Switch settings, press **Pair a new Switch** on the PC and type its 6-digit code.
 
-Everything else is set on the PC (Settings → Switch): the Switch's name, which of its users are backed up, and whether a user shares saves with users of the same name on your other Switches or keeps them apart.
+Everything else is set on the PC (Settings → Switch): the Switch's name, which of its users are backed up, whether a user shares saves with users of the same name on your other Switches, and whether the Switch may reach the cloud itself.
 
 ## Use
 
+The sidebar has a tab per user whose saves are backed up, then Settings and About. Each game shows its status: *Backed up*, *New saves on this Switch*, *Newer: Bedroom* (another Switch has newer progress), *Newer: Steam* (another version of the game does), *Both changed*, *Not backed up*.
+
 | Button | |
 |---|---|
-| A | Back up the selected game: upload its saves. Never overwrites anything |
-| X | Take a save of the game: this Switch's newest, kept ones, your other Switches', the PC's version; the current saves are kept in the cloud first |
-| L | Undo the save just taken (while you haven't played since) |
-| Y | Back up all games |
-| R | Refresh |
-| − | Pair with another PC |
+| A | Open a game |
+| Y | Back up every game with new saves |
+| X | Refresh |
+| B | Back |
 | + | Exit |
 
-Each game shows one status: *backed up*, *Switch newer* (A backs it up), *newer: Bedroom* (another Switch has newer progress: X takes it), *newer: Ryujinx* (the PC's version has newer progress), *cloud newer*, or *both changed*. When several users sync, each row says whose saves it is.
+On a game's page:
 
-The list shows up at once; games the PC is still checking with the cloud say *checking...* and update by themselves. A backup is handed to the PC right away (*uploading...*): you can close Ludonimbus or turn off the Switch, the PC finishes it and retries if the cloud is away. Backing up never refuses: when another Switch saved meanwhile, both versions stay and each Switch sees the other's.
+- **Back up** puts its saves in the cloud. It never overwrites anything: when another Switch saved meanwhile, both versions stay.
+- **Take a save…** lists what you can take: this Switch's newest, the kept ones, your other Switches', the PC's and other versions. The saves that are on the Switch are kept in the cloud first.
+- **Undo the last take** puts back what was there, while you haven't played since.
 
-Nothing is written onto the Switch unless you pick a save with X and confirm, and then the saves that were there are kept in the cloud first, so L (or the version history on the PC) puts them back.
+A game that has no save on this Switch yet gets one when you take a save, as the game would make it; a save too small for what is written is made bigger first.
 
-Opened from the Album, homebrew has little memory; for games with big saves, open the homebrew menu by holding R while starting a game.
+### Without the PC
 
-### Not yet
+Turn on **Direct cloud access** for this Switch on the PC (Settings → Switch). From then on, when the PC doesn't answer, the Switch:
 
-- A game needs a save on the Switch before Ludonimbus can write into it: start the game once.
-- Saves that need more room than the game's save size can't be written yet.
-- Only through a PC on the local network; directly to the cloud is being designed.
-- English only (the console font has no other scripts).
+- backs up straight to the cloud (into its inbox there); the PC files those backups into the history the next time it runs, and the game shows *Backed up (waiting for the PC)* until then;
+- can take the newest save of each game, which the PC keeps ready for it.
+
+Older versions, and saves of the PC's or other platforms' versions, are taken while the PC is on. Works with WebDAV (Nutstore too), S3 and Google Drive (a sign-in made for this Switch alone, which the PC can revoke). Quark, Baidu Netdisk and a folder on the PC are only reached through the PC. The sign-in is kept on the SD card, sealed with a key only this console has.
+
+Opened from the Album, homebrew has little memory; for games with big saves, hold R while starting a game and open the homebrew menu from there.
 
 ## Build
 
-[devkitPro](https://devkitpro.org/) with `switch-dev`, `switch-mbedtls`, `switch-jansson` and `switch-zlib`:
+[devkitPro](https://devkitpro.org/) with `switch-dev`, `switch-cmake`, `switch-mbedtls`, `switch-curl`, `switch-jansson`, `switch-zlib`, `switch-glfw` and `switch-mesa` (all in the `devkitpro/devkita64` Docker image), and the borealis submodule:
 
 ```bash
-make
+git submodule update --init library/borealis
+cmake -B build -DPLATFORM_SWITCH=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target ludonimbus.nro
 ```
 
-`tests/host/` builds the shared code (network, zip, protocol, sync) for Linux and plays two Switches against a running PC: `make` there, then `./host_test <pc address> <pairing code> <work dir>` (with `NX_CODE_FILE` and `NX_CTL` from the PC side for the second pairing and the PC panel's settings; see `tests/host/main.cpp`).
+`tests/host/` builds the shared code (network, zip, protocol, sync, clouds) for Linux (`make`, with `libmbedtls-dev`, `libjansson-dev`, `zlib1g-dev`):
 
-How the Switch and the PC talk: [docs/nx-protocol.md](https://github.com/Shupian0510/Ludonimbus/blob/main/docs/nx-protocol.md) in the main repository.
+- `./unit_test <work dir>` needs nothing else: S3 signatures against AWS's examples, the three clouds against a stand-in for HTTP, the inbox and outbox of a Switch without its PC.
+- `./host_test <pc address> <pairing code> <work dir>` plays two Switches against a running PC (with `NX_CODE_FILE` and `NX_CTL` from the PC side; see `tests/host/main.cpp`).
+
+The screens can be looked at on a Linux computer with made-up data: `cmake -B build-preview -DPLATFORM_DESKTOP=ON -DUSE_SDL2=ON -DUSE_SYSTEM_SDL2=ON`, then build `ludonimbus_preview` and run it from `build-preview` (see `source/preview/app_preview.cpp`).
+
+How the Switch, the PC and the cloud talk: [docs/nx-protocol.md](https://github.com/Shupian0510/Ludonimbus/blob/main/docs/nx-protocol.md) in the main repository.
 
 ## Licence
 
-[MIT](LICENSE). Uses libnx (ISC), mbedTLS (Apache-2.0), jansson (MIT) and zlib (zlib); see [THIRD_PARTY.md](THIRD_PARTY.md). Not affiliated with Nintendo.
+[MIT](LICENSE). Uses borealis (Apache-2.0), libnx (ISC), mbedTLS (Apache-2.0), curl, jansson (MIT) and zlib; see [THIRD_PARTY.md](THIRD_PARTY.md). Not affiliated with Nintendo.

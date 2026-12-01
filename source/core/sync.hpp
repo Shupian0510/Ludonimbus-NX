@@ -1,8 +1,9 @@
-// Backing up this device's saves through the PC, and taking saves back
-// (docs/nx-protocol.md, protocol 3). One row per user and game. Backing up
-// only adds a version in the cloud and never overwrites anything; a save is
-// written onto this device only when the user picks one, after a copy of
-// what is there has been kept in the cloud.
+// Backing up this device's saves through the PC, or straight to the cloud
+// while the PC is away, and taking saves back (docs/nx-protocol.md,
+// protocols 3 and 4). One row per user and game. Backing up only adds a
+// version in the cloud and never overwrites anything; a save is written
+// onto this device only when the user picks one, after a copy of what is
+// there has been kept in the cloud.
 #pragma once
 
 #include "config.hpp"
@@ -37,8 +38,8 @@ public:
     /// list also has the games that have only a device save.
     using StoreFor = std::function<std::unique_ptr<SaveStore>(const std::string& uid, bool first)>;
 
-    SyncEngine(Client& client, Config& cfg, std::string config_path, std::string client_version, Users users, StoreFor store_for)
-        : client_(client),
+    SyncEngine(Remote& client, Config& cfg, std::string config_path, std::string client_version, Users users, StoreFor store_for)
+        : client_(&client),
           cfg_(cfg),
           config_path_(std::move(config_path)),
           version_(std::move(client_version)),
@@ -48,6 +49,12 @@ public:
     /// Called while waiting for the PC (a download): what's going on.
     /// Return false to stop waiting (the PC carries on by itself).
     std::function<bool(const std::string&)> progress;
+
+    /// Talk to another remote from now on (the PC came back, or went away).
+    void use(Remote& client) { client_ = &client; }
+    Remote& remote() { return *client_; }
+    /// Straight to the cloud, without the PC.
+    bool direct() const { return client_->direct(); }
 
     /// Read the saves of the users the PC syncs and ask how each stands.
     bool refresh(std::vector<Row>& rows, std::string& err);
@@ -81,7 +88,7 @@ public:
     std::string last_user;
 
 private:
-    Client& client_;
+    Remote* client_;
     Config& cfg_;
     std::string config_path_;
     std::string version_;
@@ -98,5 +105,10 @@ private:
     GameRecord& record(const Row& row);
     void read_rows(std::vector<Row>& rows);
     bool ask(std::vector<Row>& rows, std::string& err);
+    /// Match backups in the inbox (`inbox:<ULID>`) to the versions they
+    /// became; a refused one goes back to the version before it.
+    void resolve_inbox(std::vector<Row>& rows);
+    /// Remember a new version of the row's game (`inbox:<ULID>` too).
+    void synced_to(GameRecord& rec, const std::string& id);
     bool fetch(const Row& row, const std::string& id, const std::string& line, const std::string& base, Files& out, std::string& err);
 };

@@ -18,6 +18,8 @@ struct LocalGame {
     /// The selected user has an account save / the game has a device save.
     bool account = false;
     bool device = false;
+    /// The game's icon (JPEG), where the system has it.
+    Bytes icon;
 };
 
 class SaveStore {
