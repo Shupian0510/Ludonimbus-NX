@@ -54,6 +54,8 @@ struct Shown {
     std::string name;
     /// How the user chose to sync: `auto`, `pc` or `cloud` (`Config::link`).
     std::string link_mode = "auto";
+    /// The PC said it doesn't know this Switch any more: pair again.
+    bool unpaired = false;
 };
 
 std::string row_key(const Row& r);
@@ -125,6 +127,7 @@ private:
     std::vector<Row> rows_;
     Link link_ = Link::None;
     std::string link_error_;
+    bool unpaired_ = false;
     DirectState direct_state_ = DirectState::Unknown;
     std::string direct_note_, status_;
 
@@ -135,6 +138,8 @@ private:
     bool use_cloud();
     /// The cloud, for a Switch set to use only it.
     bool use_cloud_only();
+    /// The PC forgot this Switch (401): offline until paired again.
+    void mark_unpaired();
     void read_and_ask();
     bool wait_for_check(const std::string& key);
     void publish();

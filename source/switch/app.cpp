@@ -122,9 +122,13 @@ bool App::use_pc() {
         case CloudAnswer::TooOld:
             direct_state_ = DirectState::TooOld;
             break;
+        case CloudAnswer::Unpaired:
+            mark_unpaired();
+            return false;
         case CloudAnswer::Failed:
             break;
     }
+    unpaired_ = false;
     if (direct_state_ != DirectState::On) {
         std::lock_guard<std::mutex> g(lock_);
         if (direct_state_ == DirectState::Off || direct_state_ == DirectState::Unsupported) shown_.cloud.clear();
@@ -161,8 +165,11 @@ void App::read_and_ask() {
 }
 
 void App::publish() {
+    // A request through the PC came back 401: the PC forgot this Switch.
+    if (link_ == Link::Pc && client_.unpaired) mark_unpaired();
     Shown s;
     s.link = link_;
+    s.unpaired = unpaired_;
     s.link_error = link_error_;
     s.pc_name = cfg.pc_name;
     s.pc_host = cfg.pc_host;
@@ -193,8 +200,21 @@ Row* App::row(const std::string& key) {
 bool App::use_cloud_only() {
     if (use_cloud()) return true;
     // Without the settings the PC gives once, the Switch can't.
-    link_error_ = text::NO_CLOUD_YET();
+    link_error_ = unpaired_ ? text::UNPAIRED() : text::NO_CLOUD_YET();
     return false;
+}
+
+void App::mark_unpaired() {
+    // The PC forgot this Switch: nothing syncs until it is paired again, and
+    // the cloud settings the PC gave it are withdrawn with it.
+    unpaired_ = true;
+    link_ = Link::Offline;
+    link_error_ = text::UNPAIRED();
+    rows_.clear();
+    remove(CLOUD_PATH);
+    direct_state_ = DirectState::Unknown;
+    std::lock_guard<std::mutex> g(lock_);
+    shown_.cloud.clear();
 }
 
 bool App::connect_now() {
@@ -226,10 +246,10 @@ void App::refresh(std::function<void()> done) {
     run(
         [this] {
             if (!engine_) make_engine();
-            if (cfg.link == "cloud" || cfg.link == "pc") {
-                Link want = cfg.link == "cloud" ? Link::Direct : Link::Pc;
-                bool ok = link_ == want || (want == Link::Direct ? use_cloud_only() : use_pc());
-                if (!ok) {
+            link_error_.clear();
+            status_.clear();
+            if (cfg.link == "cloud") {
+                if (link_ != Link::Direct && !use_cloud_only()) {
                     link_ = Link::Offline;
                     rows_.clear();
                     return;
@@ -237,15 +257,20 @@ void App::refresh(std::function<void()> done) {
                 read_and_ask();
                 return;
             }
-            // Back on the network (or gone from it): the PC first.
-            if (link_ != Link::Pc && use_pc()) {
+            // The PC first, every time: it may have forgotten this Switch, or
+            // turned direct cloud access on or off since.
+            if (use_pc()) {
                 read_and_ask();
+                // The PC went away right after answering: the cloud, if this Switch may.
+                if (cfg.link == "auto" && link_ == Link::Pc && !status_.empty() && client_.protocol >= 4 && use_cloud()) read_and_ask();
                 return;
             }
-            if (link_ == Link::Offline && !use_cloud()) return;
+            if (cfg.link == "pc" || !use_cloud()) {
+                link_ = Link::Offline;
+                rows_.clear();
+                return;
+            }
             read_and_ask();
-            // The PC went away meanwhile: the cloud, if this Switch may.
-            if (link_ == Link::Pc && !status_.empty() && client_.protocol >= 4 && use_cloud()) read_and_ask();
         },
         done);
 }
@@ -256,6 +281,10 @@ void App::set_link(const std::string& mode, std::function<void()> done) {
             cfg.link = mode == "pc" || mode == "cloud" ? mode : "auto";
             config_save(cfg, CONFIG_PATH);
             link_ = Link::None;
+            if (!engine_) make_engine();
+            // Only the cloud: the PC, if it answers, hands over the newest
+            // settings first (direct access may just have been turned on).
+            if (cfg.link == "cloud") use_pc();
             connect_now();
         },
         done);
@@ -451,6 +480,7 @@ void App::pair(FoundPc pc, std::string fingerprint, std::string code, std::funct
             // Another PC: what this Switch knew of the old one's cloud is gone.
             remove(CLOUD_PATH);
             link_ = Link::None;
+            unpaired_ = false;
             direct_state_ = DirectState::Unknown;
             std::lock_guard<std::mutex> g(lock_);
             shown_.cloud.clear();

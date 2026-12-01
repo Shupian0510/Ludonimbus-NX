@@ -211,6 +211,8 @@ enum class CloudAnswer {
     Unsupported,
     /// The PC is older than protocol 4.
     TooOld,
+    /// The PC doesn't know this Switch any more (unpaired there).
+    Unpaired,
     /// No answer (`error`).
     Failed,
 };
@@ -224,6 +226,9 @@ public:
     std::string token;
     /// The PC's protocol version (from `hello`).
     int protocol = 0;
+    /// The PC answered the last request that carried the token with 401:
+    /// it doesn't know this Switch any more (unpaired on the PC).
+    bool unpaired = false;
 
     /// `GET /nx/v1/hello`. Fills `fingerprint` when it was empty.
     /// `connect_ms`: how long to wait for the PC to answer at all.

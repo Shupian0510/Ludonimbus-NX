@@ -1,8 +1,9 @@
 // The app's state with made-up data, for looking at the screens on a
 // computer (PLATFORM_DESKTOP builds only; never in the .nro). Pick what it
-// shows with LN_PREVIEW=pc|direct|offline|pair and LN_SCREEN=list|game|
-// take|settings|busy|confirm.
+// shows with LN_PREVIEW=pc|direct|offline|unpaired|pair and LN_SCREEN=list|
+// game|take|settings|busy|confirm.
 #include "app.hpp"
+#include "core/strings.hpp"
 
 #include <borealis.hpp>
 #include <cstdlib>
@@ -117,13 +118,15 @@ void App::connect(std::function<void()> done) {
     run(
         [this] {
             std::string m = mode();
+            bool away = m == "offline" || m == "unpaired";
             std::lock_guard<std::mutex> g(lock_);
-            shown_.rows = m == "offline" ? std::vector<Row>{} : rows_for(m);
+            shown_.rows = away ? std::vector<Row>{} : rows_for(m);
             shown_.several = true;
             shown_.cloud = m == "pc" || m == "direct" ? "WebDAV (dav.jianguoyun.com)" : "";
             shown_.direct = m == "pc" ? DirectState::On : DirectState::Unknown;
-            shown_.link = m == "direct" ? Link::Direct : m == "offline" ? Link::Offline : Link::Pc;
-            shown_.link_error = "can't connect to 192.168.1.20:47716 (Connection timed out)";
+            shown_.link = m == "direct" ? Link::Direct : away ? Link::Offline : Link::Pc;
+            shown_.unpaired = m == "unpaired";
+            shown_.link_error = m == "unpaired" ? text::UNPAIRED() : "can't connect to 192.168.1.20:47716 (Connection timed out)";
             shown_.checking = false;
             for (const auto& r : shown_.rows) shown_.undoable[row_key(r)] = r.remote.status == "synced" && r.user == HUNTER;
         },
