@@ -2,6 +2,7 @@
 
 #include "core/strings.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -12,8 +13,9 @@
 
 namespace {
 
-// Commit after this much written: a save's journal holds only so much
-// before a commit (the cloud has a backup if a later part fails).
+// Commit after at most this much written (less for a small journal, see
+// `write_into`): a save's journal holds only so much before a commit (the
+// cloud has a backup if a later part fails).
 const size_t COMMIT_EVERY = 1 << 20;
 // Save data is kept in blocks of this size.
 const s64 BLOCK = 0x4000;
@@ -181,8 +183,10 @@ s64 room_for(const std::string& prefix, const Files& files) {
 
 /// Make sure the save exists and has room for `need` bytes (it isn't
 /// mounted here). A save that can't be made bigger is written all the same;
-/// the write says if it doesn't fit.
-bool prepare(uint64_t title, const AccountUid& uid, FsSaveDataType type, s64 need, std::string& err) {
+/// the write says if it doesn't fit. `journal`: the save's journal size (0
+/// when it can't be read).
+bool prepare(uint64_t title, const AccountUid& uid, FsSaveDataType type, s64 need, s64& journal, std::string& err) {
+    journal = 0;
     FsSaveDataInfo info;
     if (!find_save(title, uid, type, info)) {
         if (!create_save(title, uid, type, err)) return false;
@@ -190,43 +194,63 @@ bool prepare(uint64_t title, const AccountUid& uid, FsSaveDataType type, s64 nee
     }
     FsSaveDataExtraData extra{};
     if (R_FAILED(fsReadSaveDataFileSystemExtraDataBySaveDataSpaceId(&extra, sizeof extra, FsSaveDataSpaceId_User, info.save_data_id))) return true;
+    journal = extra.journal_size;
     if (extra.data_size >= need) return true;
     s64 size = (need + 0xFFFFF) / 0x100000 * 0x100000;
     fsExtendSaveDataFileSystem(FsSaveDataSpaceId_User, info.save_data_id, size, extra.journal_size);
     return true;
 }
 
-/// Write the files under `prefix` into the save mounted as `dev`.
-bool write_into(const char* dev, const std::string& prefix, const Files& files, std::string& err) {
+bool commit(const char* dev, std::string& err) {
+    Result rc = fsdevCommitDevice(dev);
+    if (R_FAILED(rc)) err = "couldn't commit the save: " + result_text(rc);
+    return R_SUCCEEDED(rc);
+}
+
+/// Write the files under `prefix` into the save mounted as `dev`, whose
+/// journal is `journal` bytes (0: unknown).
+///
+/// Everything written between two commits goes through the save's journal,
+/// and a journal can be small (Breath of the Wild: 1.5 MiB, for 62 MiB of
+/// save): what was there is removed and committed first, so its blocks are
+/// free and the journal empty; then the files go in parts of at most half
+/// the journal, a commit after each, a big file in several parts (closed
+/// before each commit). The cloud has a copy of the saves that were here.
+bool write_into(const char* dev, const std::string& prefix, const Files& files, s64 journal, std::string& err) {
     std::string root = std::string(dev) + ":";
     clear(root + "/");
+    if (!commit(dev, err)) return false;
+    size_t part = COMMIT_EVERY;
+    if (journal > 0) part = std::min(part, (size_t)std::max<s64>(journal / 2, BLOCK));
     size_t since_commit = 0;
     for (const auto& f : files) {
         if (f.first.rfind(prefix, 0) != 0) continue;
         std::string path = root + "/" + f.first.substr(prefix.size());
         make_parents(path);
-        FILE* out = fopen(path.c_str(), "wb");
-        if (!out) {
-            err = "can't write " + f.first;
-            return false;
-        }
-        size_t put = f.second.empty() ? 0 : fwrite(f.second.data(), 1, f.second.size(), out);
-        fclose(out);
-        if (put != f.second.size()) {
-            err = text::tr("save_too_small", "The save has no room for ") + f.first;
-            return false;
-        }
-        since_commit += put;
-        if (since_commit >= COMMIT_EVERY) {
-            fsdevCommitDevice(dev);
-            since_commit = 0;
-        }
+        size_t done = 0;
+        do {
+            size_t n = std::min(part, f.second.size() - done);
+            // A file's entry and its blocks take room in the journal too.
+            if (since_commit > 0 && since_commit + n + BLOCK > part) {
+                if (!commit(dev, err)) return false;
+                since_commit = 0;
+            }
+            FILE* out = fopen(path.c_str(), done == 0 ? "wb" : "ab");
+            if (!out) {
+                err = "can't write " + f.first;
+                return false;
+            }
+            size_t put = n ? fwrite(f.second.data() + done, 1, n, out) : 0;
+            fclose(out);
+            if (put != n) {
+                err = text::tr("save_too_small", "The save has no room for ") + f.first;
+                return false;
+            }
+            done += n;
+            since_commit += n + BLOCK;
+        } while (done < f.second.size());
     }
-    if (R_FAILED(fsdevCommitDevice(dev))) {
-        err = "couldn't commit the save";
-        return false;
-    }
-    return true;
+    return commit(dev, err);
 }
 
 }  // namespace
@@ -312,25 +336,27 @@ bool SwitchStore::write(uint64_t title, const Files& files, std::string& err) {
         has_dev |= f.first.rfind(dev, 0) == 0;
     }
     if (has_acct) {
-        if (!prepare(title, user_, FsSaveDataType_Account, room_for(acct, files), err)) return false;
+        s64 journal = 0;
+        if (!prepare(title, user_, FsSaveDataType_Account, room_for(acct, files), journal, err)) return false;
         Result rc = fsdevMountSaveData("lnsave", title, user_);
         if (R_FAILED(rc)) {
             err = text::tr("cant_open_save", "Couldn't open this game's save (is the game running?): ") + result_text(rc);
             return false;
         }
-        bool ok = write_into("lnsave", acct, files, err);
+        bool ok = write_into("lnsave", acct, files, journal, err);
         fsdevUnmountDevice("lnsave");
         if (!ok) return false;
     }
     if (has_dev) {
         AccountUid none{};
-        if (!prepare(title, none, FsSaveDataType_Device, room_for(dev, files), err)) return false;
+        s64 journal = 0;
+        if (!prepare(title, none, FsSaveDataType_Device, room_for(dev, files), journal, err)) return false;
         Result rc = fsdevMountDeviceSaveData("lndev", title);
         if (R_FAILED(rc)) {
             err = text::tr("cant_open_save", "Couldn't open this game's save (is the game running?): ") + result_text(rc);
             return false;
         }
-        bool ok = write_into("lndev", dev, files, err);
+        bool ok = write_into("lndev", dev, files, journal, err);
         fsdevUnmountDevice("lndev");
         if (!ok) return false;
     }
