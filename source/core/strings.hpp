@@ -37,6 +37,7 @@ inline std::string BACKED_UP_BESIDE() { return tr("backed_up_beside", "Backed up
 inline std::string ALREADY_BACKED_UP() { return tr("already_backed_up", "Already backed up"); }
 inline std::string NOTHING_NEW() { return tr("nothing_new", "Nothing new here to back up; the cloud has a newer save"); }
 inline std::string STILL_CHECKING() { return tr("still_checking", "Still checking with the cloud, try again in a moment"); }
+inline std::string WAITING_FOR_PC() { return tr("waiting_for_pc", "The PC is checking this game with the cloud…"); }
 inline std::string PC_CANT_REACH() { return tr("pc_cant_reach", "The PC can't reach the cloud: "); }
 inline std::string UNKNOWN_STATUS() { return tr("unknown_status", "Its status isn't known yet: refresh"); }
 inline std::string NO_SAVE_FILES() { return tr("no_save_files", "This game has no save files"); }
@@ -71,5 +72,15 @@ inline std::string GOOGLE_REVOKED() {
     return tr("google_revoked", "The Google sign-in made for this Switch was revoked: turn direct access on again on the PC");
 }
 inline std::string NO_ANSWER() { return tr("no_answer", "No answer: "); }
+
+// Connecting.
+inline std::string UNPAIRED() {
+    return tr("unpaired", "The PC doesn't know this Switch any more (it was unpaired there): pair again in Settings");
+}
+inline std::string NO_CLOUD_YET() {
+    return tr("no_cloud_yet",
+              "This Switch can't reach the cloud by itself yet: turn on direct cloud access for it on the PC (Settings > Switch), "
+              "then connect through the PC once");
+}
 
 }  // namespace text

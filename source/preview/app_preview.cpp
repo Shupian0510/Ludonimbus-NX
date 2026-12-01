@@ -80,6 +80,8 @@ void App::init(const std::string& version) {
     shown_.name = cfg.name;
     shown_.pc_name = cfg.pc_name;
     shown_.pc_host = cfg.pc_host;
+    // LN_LINK=auto|pc|cloud: how the user chose to sync.
+    shown_.link_mode = getenv("LN_LINK") ? getenv("LN_LINK") : "auto";
 }
 
 Shown App::shown() {
@@ -130,6 +132,16 @@ void App::connect(std::function<void()> done) {
 
 void App::refresh(std::function<void()> done) { connect(done); }
 void App::recheck(std::function<void()> done) { run([] {}, done); }
+
+void App::set_link(const std::string& mode, std::function<void()> done) {
+    run(
+        [this, mode] {
+            std::lock_guard<std::mutex> g(lock_);
+            shown_.link_mode = mode;
+            shown_.link = mode == "cloud" ? Link::Direct : Link::Pc;
+        },
+        done);
+}
 
 void App::backup(const std::string& key, std::function<void(bool, std::string)> done) {
     run([] {}, [done] { done(true, "已备份：电脑会把它传到云端"); });
