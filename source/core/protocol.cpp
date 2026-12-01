@@ -129,6 +129,7 @@ bool Client::status(const std::vector<UserInfo>& users, const std::vector<Status
     json_object_set_new(b, "users", us);
     json_object_set_new(b, "games", games);
     HttpResponse r = https_request(host, port, "POST", "/nx/v1/status?client=" + url_encode(client_version), fingerprint, token, body_of(b));
+    unpaired = r.status == 401;
     json_decref(b);
     json_t* j = json_answer(r, error);
     if (!j) return false;
@@ -180,6 +181,7 @@ bool Client::status(const std::vector<UserInfo>& users, const std::vector<Status
 bool Client::sources(uint64_t title, const std::string& user, Sources& out) {
     error.clear();
     HttpResponse r = https_request(host, port, "GET", "/nx/v1/games/" + title_hex(title) + "/sources?user=" + url_encode(user), fingerprint, token, {});
+    unpaired = r.status == 401;
     json_t* j = json_answer(r, error);
     if (!j) return false;
     out = Sources();
@@ -217,6 +219,7 @@ bool Client::start_download(uint64_t title, const std::string& id, const std::st
     if (!line.empty()) json_object_set_new(b, "line", json_string(line.c_str()));
     if (!base.empty()) json_object_set_new(b, "base", json_string(base.c_str()));
     HttpResponse r = https_request(host, port, "POST", "/nx/v1/downloads", fingerprint, token, body_of(b));
+    unpaired = r.status == 401;
     json_decref(b);
     json_t* j = json_answer(r, error);
     if (!j) return false;
@@ -229,6 +232,7 @@ bool Client::start_download(uint64_t title, const std::string& id, const std::st
 bool Client::job_state(const std::string& job, std::string& state, int& seconds) {
     error.clear();
     HttpResponse r = https_request(host, port, "GET", "/nx/v1/jobs/" + job, fingerprint, token, {});
+    unpaired = r.status == 401;
     json_t* j = json_answer(r, error);
     if (!j) return false;
     state = str(j, "state");
@@ -241,6 +245,7 @@ bool Client::job_state(const std::string& job, std::string& state, int& seconds)
 bool Client::job_file(const std::string& job, Files& out) {
     error.clear();
     HttpResponse r = https_request(host, port, "GET", "/nx/v1/jobs/" + job + "/file", fingerprint, token, {});
+    unpaired = r.status == 401;
     if (r.status != 200) {
         error = failure(r);
         return false;
@@ -255,6 +260,7 @@ bool Client::upload(uint64_t title, const Files& files, const Upload& how, std::
     conflict_head = Snapshot();
     std::string path = "/nx/v1/games/" + title_hex(title) + "/snapshots?" + upload_query(how);
     HttpResponse r = https_request(host, port, "POST", path, fingerprint, token, zip_write(files), "application/zip");
+    unpaired = r.status == 401;
     if (r.status == 409) {
         json_error_t err;
         json_t* c = json_loadb((const char*)r.body.data(), r.body.size(), 0, &err);
@@ -294,6 +300,7 @@ bool Client::inbox(std::map<std::string, InboxResult>& out) {
     // A PC of protocol 3 has no inboxes.
     if (protocol && protocol < 4) return true;
     HttpResponse r = https_request(host, port, "POST", "/nx/v1/inbox", fingerprint, token, {});
+    unpaired = r.status == 401;
     json_t* j = json_answer(r, error);
     if (!j) return false;
     parse_inbox_results(json_object_get(j, "files"), out);
@@ -305,11 +312,13 @@ CloudAnswer Client::cloud_settings(std::string& json) {
     error.clear();
     if (protocol && protocol < 4) return CloudAnswer::TooOld;
     HttpResponse r = https_request(host, port, "GET", "/nx/v1/cloud", fingerprint, token, {});
+    unpaired = r.status == 401;
     if (r.status == 200) {
         json = r.text();
         return CloudAnswer::Given;
     }
     error = failure(r);
+    if (r.status == 401) return CloudAnswer::Unpaired;
     if (r.status == 403) return CloudAnswer::Off;
     if (r.status == 409) {
         json_error_t err;

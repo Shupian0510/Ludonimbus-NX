@@ -38,6 +38,11 @@ std::string link_text(const Shown& s) {
             out = trf("link/direct", s.cloud);
             break;
         case Link::Offline:
+            // The PC forgot this Switch: the error says so, and what to do.
+            if (s.unpaired) {
+                out = s.link_error;
+                break;
+            }
             // Set to use only the cloud: what stops it is the cloud's.
             if (s.link_mode == "cloud") {
                 out = trf("link/offline_cloud", s.link_error);
@@ -253,25 +258,37 @@ brls::View* settings_tab() {
     static const std::vector<std::string> MODES = {"auto", "pc", "cloud"};
     int chosen = (int)(std::find(MODES.begin(), MODES.end(), s.link_mode) - MODES.begin());
     auto* how = new brls::SelectorCell();
-    how->init(tr("settings/link"), {tr("settings/link_auto"), tr("settings/link_pc"), tr("settings/link_cloud")}, chosen < 3 ? chosen : 0,
-              [](int i) {
-                  std::string mode = MODES[i < 3 && i >= 0 ? i : 0];
-                  if (mode == App::get().shown().link_mode) return;
-                  busy(tr("busy/connecting"));
-                  App::get().set_link(mode, [] {
-                      busy_done([] {
-                          MainActivity::reload();
-                          GameActivity::reload();
-                          Shown now = App::get().shown();
-                          if (now.link == Link::Offline) message(now.link_error.empty() ? tr("list/offline") : now.link_error);
-                      });
-                  });
-              });
+    // The dropdown calls its callback before it closes (closing the top
+    // screen then, which a dialog opened in it would be): act only once it
+    // is gone, in the dismiss callback.
+    how->init(
+        tr("settings/link"), {tr("settings/link_auto"), tr("settings/link_pc"), tr("settings/link_cloud")}, chosen < 3 ? chosen : 0, [](int) {},
+        [](int i) {
+            if (i < 0 || i >= (int)MODES.size()) return;
+            std::string mode = MODES[i];
+            if (mode == App::get().shown().link_mode) return;
+            busy(tr("busy/connecting"));
+            App::get().set_link(mode, [] {
+                busy_done([] {
+                    MainActivity::reload();
+                    GameActivity::reload();
+                    // Still in Settings (the tabs may have been rebuilt), then why not, if not.
+                    MainActivity::show_settings();
+                    Shown now = App::get().shown();
+                    if (now.link == Link::Offline) message(now.link_error.empty() ? tr("list/offline") : now.link_error);
+                });
+            });
+        });
     box->addView(how);
     box->addView(note(tr("settings/link_explained")));
-    box->addView(cell(tr("settings/pc"), s.pc_name.empty() ? s.pc_host : s.pc_name + "  (" + s.pc_host + ")"));
-    std::string now = s.link == Link::Pc ? tr("settings/now_pc") : s.link == Link::Direct ? tr("settings/now_direct") : tr("settings/now_none");
+    // What it does now, in words: through which PC, which cloud, or why not.
+    std::string now = s.link == Link::Pc       ? trf("settings/now_pc_at", s.pc_name.empty() ? s.pc_host : s.pc_name)
+                      : s.link == Link::Direct ? trf("settings/now_direct_at", s.cloud)
+                      : s.unpaired             ? tr("settings/now_unpaired")
+                                               : tr("settings/now_none");
     box->addView(cell(tr("settings/now"), now));
+    std::string pc = s.pc_name.empty() ? s.pc_host : s.pc_name + "  (" + s.pc_host + ")";
+    box->addView(cell(tr("settings/pc"), s.unpaired ? pc + "  · " + tr("settings/pc_unpaired") : pc));
     auto* direct = cell(tr("settings/direct"), direct_text(s));
     box->addView(direct);
     std::string why = s.direct == DirectState::Unsupported && !s.direct_note.empty() ? s.direct_note : tr("settings/direct_explained");
@@ -282,7 +299,7 @@ brls::View* settings_tab() {
         return true;
     });
     box->addView(again);
-    auto* pair = cell(tr("settings/pair_another"), "");
+    auto* pair = cell(s.unpaired ? tr("settings/pair_again") : tr("settings/pair_another"), "");
     pair->registerClickAction([](brls::View*) {
         brls::Application::pushActivity(new PairActivity(false));
         return true;
