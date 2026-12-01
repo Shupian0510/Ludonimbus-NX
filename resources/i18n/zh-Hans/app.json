@@ -76,12 +76,13 @@
     "undo": "撤销上次取回",
     "undo_confirm": "换回上次取回之前这台 Switch 上的存档？",
     "undo_yes": "换回",
-    "direct_note": "电脑不在：每个游戏只能取回最新的一份。更早的版本、电脑上和其他平台版本的存档，要等电脑开着再取。"
+    "direct_note": "直连云盘：每个来源只能取回最新的一份。电脑上 Ryujinx、Eden、重编译版和 PC 版的存档，是电脑最近一次为这台 Switch 准备好的；更早的版本要等电脑开着再取。"
   },
   "take": {
     "title": "取回存档 · {}",
     "hint": "写入之前，这台 Switch 上现在的存档会先保留在云端。",
     "none": "云端还没有这个使用者的这个游戏的存档。",
+    "none_direct": "直连云盘时，这里只有电脑为这台 Switch 准备好的存档，这个游戏现在还没有。电脑上 Ryujinx、Eden、重编译版或 PC 版玩过的存档：电脑开着时，同步方式选「自动」或「只通过电脑」再取回；或者等电脑上的 Ludonimbus 开着时为它准备好（几分钟内）。",
     "group_this": "这台 Switch",
     "group_kept": "保留的存档",
     "group_switch": "其他 Switch",

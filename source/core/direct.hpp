@@ -13,7 +13,8 @@
 #include <string>
 #include <vector>
 
-/// One entry of the outbox: the newest version of one user's saves of a game.
+/// One entry of the outbox: the newest version of one user's saves of a
+/// game, or (in `others`) of another version of the game the user can take.
 struct OutboxEntry {
     uint64_t title = 0;
     std::string user;
@@ -24,17 +25,26 @@ struct OutboxEntry {
     long long size = 0;
     /// Its zip, from the top of Ludonimbus's folder.
     std::string zip;
+    /// Another version's: the line of the game's card it is on, what to
+    /// call it (`Ryujinx`, `Steam`…), and whether the PC converted it by
+    /// the game's rule.
+    std::string line;
+    std::string label;
+    bool convert = false;
 };
 
-bool parse_outbox(const std::string& json, std::vector<OutboxEntry>& out);
+/// The outbox: `entries` (one per game and user) and `others` (the game's
+/// other versions each user can take, which the PC exports since 1.0).
+bool parse_outbox(const std::string& json, std::vector<OutboxEntry>& out, std::vector<OutboxEntry>* others = nullptr);
 
 class DirectClient : public Remote {
 public:
     DirectClient(CloudStore& store, CloudSettings settings, const Config& cfg) : store_(store), s_(std::move(settings)), cfg_(cfg) {}
 
     bool status(const std::vector<UserInfo>& users, const std::vector<StatusItem>& items, const std::string& client_version, StatusAnswer& out) override;
-    /// Only the newest version of the user's line: the history and the
-    /// other versions of the game are taken while the PC is on.
+    /// The newest version of the user's line, and of each other version of
+    /// the game the PC exported for it (an emulator's, another platform's
+    /// converted): the history is taken while the PC is on.
     bool sources(uint64_t title, const std::string& user, Sources& out) override;
     /// Into the inbox: the id is `inbox:<ULID>` until the PC took it in.
     bool upload(uint64_t title, const Files& files, const Upload& how, std::string& id) override;
@@ -56,7 +66,7 @@ private:
     CloudStore& store_;
     CloudSettings s_;
     const Config& cfg_;
-    std::vector<OutboxEntry> outbox_;
+    std::vector<OutboxEntry> outbox_, others_;
     bool outbox_read_ = false;
 
     bool read_outbox();

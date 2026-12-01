@@ -130,7 +130,9 @@ void GameActivity::fill() {
                 if (!ok) {
                     message(err);
                 } else if (list.items.empty()) {
-                    message(tr("take/none"));
+                    // Without the PC, only what it readied can be taken: say
+                    // where the rest is.
+                    message(App::get().shown().link == Link::Direct ? tr("take/none_direct") : tr("take/none"));
                 } else {
                     brls::Application::pushActivity(new TakeActivity(key, game, list));
                 }

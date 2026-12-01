@@ -76,12 +76,13 @@
     "undo": "Undo the last take",
     "undo_confirm": "Put back the saves that were here before the last save was taken?",
     "undo_yes": "Put back",
-    "direct_note": "The PC is away: only the newest save of each game can be taken. Older versions, and saves of the PC's or other platforms' versions, while the PC is on."
+    "direct_note": "Straight to the cloud: only the newest save from each place can be taken. Saves of Ryujinx, Eden, recompiled and PC versions are the ones the PC last readied for this Switch; older versions are taken while the PC is on."
   },
   "take": {
     "title": "Take a save · {}",
     "hint": "The saves on this Switch are kept in the cloud before anything is written.",
     "none": "The cloud has no saves of this game for this user yet.",
+    "none_direct": "Straight to the cloud, only what the PC readied for this Switch can be taken, and there is nothing for this game yet. For saves played in Ryujinx, Eden, a recompiled or PC version: with the PC on, set Sync through to Automatic or Only the PC and take it then; or wait until Ludonimbus on the PC has readied it (within minutes while it runs).",
     "group_this": "This Switch",
     "group_kept": "Kept",
     "group_switch": "Other Switches",

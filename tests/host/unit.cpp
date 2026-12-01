@@ -450,6 +450,78 @@ static void direct(const fs::path& work) {
     check(!dc.job_file("01SOMEOLDVERSION", none) && dc.error == text::ONLY_WITH_PC(), "an older version: only with the PC");
 }
 
+/// Straight to the cloud, the game's other versions the PC readied for a
+/// user (outbox `others`) can be taken: an emulator's as it is, another
+/// platform's converted; each said where it came from when it goes up.
+static void direct_others(const fs::path& work) {
+    MemoryCloud cloud;
+    CloudSettings s;
+    s.kind = "webdav";
+    s.inbox = "consoles/nx-0456/inbox";
+    s.outbox = "consoles/nx-0456/outbox.json";
+    s.seen = "consoles/nx-0456/seen.json";
+    std::string cfg_path = (work / "direct-others.json").string();
+    Config cfg = config_load(cfg_path);
+    cfg.device_id = "nx-0456";
+    cfg.users[U] = UserPref{"Hunter", true, false, ""};
+    fs::path saves = work / "direct-others-saves";
+    put(saves / U / "0100770008dd8000/nxsave/system", "rank 1");
+    cloud.files["consoles/outbox/01RYU0000000000000000000001.zip"] = zip_write({{"nxsave-0100770008dd8000/system", bytes("rank 80 in ryujinx")}});
+    cloud.files["consoles/outbox/01STEAM00000000000000000001-on-none.zip"] = zip_write({{"nxsave-0100770008dd8000/system", bytes("rank 90 on pc")}});
+    std::string other = [&](const std::string& id, const std::string& line, const std::string& label, bool convert, const std::string& zip) {
+        return "{\"title\":\"0100770008DD8000\",\"user\":\"" + U + "\",\"id\":\"" + id + "\",\"createdAt\":\"2026-12-01T10:00:00Z\",\"device\":\"DESKTOP\",\"deviceId\":\"d-pc\",\"size\":10,\"zip\":\"" +
+               zip + "\"" + (line.empty() ? "" : ",\"line\":\"" + line + "\"") + ",\"label\":\"" + label + "\"" + (convert ? ",\"convert\":true" : "") + "}";
+    }("01RYU0000000000000000000001", "main", "Ryujinx", false, "consoles/outbox/01RYU0000000000000000000001.zip");
+    std::string steam = "{\"title\":\"0100770008DD8000\",\"user\":\"" + U +
+                        "\",\"id\":\"01STEAM00000000000000000001\",\"createdAt\":\"2026-12-01T11:00:00Z\",\"device\":\"DESKTOP\",\"deviceId\":\"d-pc\",\"size\":10,"
+                        "\"zip\":\"consoles/outbox/01STEAM00000000000000000001-on-none.zip\",\"line\":\"steam-7k3f\",\"label\":\"Steam\",\"convert\":true}";
+    // One without a line (not another version) is left out.
+    std::string stray = "{\"title\":\"0100770008DD8000\",\"user\":\"" + U + "\",\"id\":\"01STRAY\",\"zip\":\"consoles/outbox/x.zip\"}";
+    cloud.files[s.outbox] = bytes("{\"updated\":\"2026-12-01T00:00:00Z\",\"entries\":[],\"others\":[" + other + "," + steam + "," + stray + "]}");
+    std::vector<OutboxEntry> entries, others;
+    check(parse_outbox(std::string(cloud.files[s.outbox].begin(), cloud.files[s.outbox].end()), entries, &others) && entries.empty() && others.size() == 2,
+          "the outbox's other versions, those on a line only");
+
+    DirectClient dc(cloud, s, cfg);
+    std::vector<UserInfo> users = {{U, "Hunter"}};
+    SyncEngine eng(
+        dc, cfg, cfg_path, "unit", [&] { return users; },
+        [&](const std::string& uid, bool first) -> std::unique_ptr<SaveStore> { return std::make_unique<FolderStore>((saves / uid).string(), first); });
+    std::vector<Row> rows;
+    std::string err;
+    check(eng.refresh(rows, err) && rows.size() == 1, "one game " + err);
+    Sources list;
+    check(eng.sources(rows[0], list, err) && list.items.size() == 2, "nothing of its own yet, the two other versions: " + std::to_string(list.items.size()));
+    const Source* ryu = nullptr;
+    const Source* pc = nullptr;
+    for (const auto& i : list.items) {
+        if (i.label == "Ryujinx") ryu = &i;
+        if (i.label == "Steam") pc = &i;
+    }
+    check(ryu && pc && ryu->group == "platform" && ryu->line == "main" && !ryu->convert && pc->line == "steam-7k3f" && pc->convert && pc->device_name == "DESKTOP",
+          "each in the other versions' group, with its line, said converted or not");
+    Source take_ryu = *ryu, take_pc = *pc;
+
+    check(eng.take(rows[0], list, take_ryu, err), "Ryujinx's taken " + err);
+    check(get(saves / U / "0100770008dd8000/nxsave/system") == "rank 80 in ryujinx", "its save is here");
+    auto newest_comment = [&] {
+        auto names = cloud.in(s.inbox);
+        std::sort(names.begin(), names.end());
+        return names.empty() ? std::string() : comment_of(cloud.files[s.inbox + "/" + names.back()]);
+    };
+    std::string c = newest_comment();
+    check(contains(c, "from=01RYU0000000000000000000001") && contains(c, "fromLine=main") && contains(c, "how=copy"), "it goes up saying where it came from: " + c);
+
+    check(eng.take(rows[0], list, take_pc, err), "the PC version's taken " + err);
+    check(get(saves / U / "0100770008dd8000/nxsave/system") == "rank 90 on pc", "the converted save is here");
+    c = newest_comment();
+    check(contains(c, "fromLine=steam-7k3f") && contains(c, "how=convert"), "converted, it says so: " + c);
+
+    // One the PC didn't ready for this user: only with the PC.
+    std::string job;
+    check(!dc.start_download(T, "01OTHER", U, "main", "", job) && dc.error == text::ONLY_WITH_PC(), "another version not readied: only with the PC");
+}
+
 /// How the user chose to sync is kept; anything else reads as automatic.
 static void connection_choice(const fs::path& work) {
     std::string path = (work / "choice" / "config.json").string();
@@ -534,6 +606,7 @@ int main(int argc, char** argv) {
     s3();
     drive();
     direct(work);
+    direct_others(work);
     connection_choice(work);
     discovery();
     printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
