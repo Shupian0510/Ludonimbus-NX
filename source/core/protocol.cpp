@@ -1,6 +1,7 @@
 #include "protocol.hpp"
 
 #include "net.hpp"
+#include "strings.hpp"
 #include "zipio.hpp"
 
 #include <cstdlib>
@@ -39,6 +40,8 @@ Bytes body_of(json_t* j) {
 /// The error message of a failed request.
 static std::string failure(const HttpResponse& r) {
     if (!r.error.empty()) return r.error;
+    // The PC forgot this Switch (unpaired on the PC): pairing again is the way back.
+    if (r.status == 401) return text::UNPAIRED();
     json_error_t err;
     json_t* j = json_loadb((const char*)r.body.data(), r.body.size(), 0, &err);
     std::string m = j ? str(j, "error") : "";

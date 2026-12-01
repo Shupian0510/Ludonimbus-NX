@@ -1,6 +1,6 @@
 // What the app knows and does, apart from what it shows: the paired PC on
-// the network, or the cloud itself while the PC is away (protocol 4), and
-// the sync engine with its rows. Network and save work runs on borealis's
+// the network, or the cloud itself (protocol 4) while the PC is away or
+// when the user chose it in Settings, and the sync engine with its rows. Network and save work runs on borealis's
 // worker thread, one task after the other; each task's result is handed to
 // the UI thread as a copy (`shown`), so the UI never reads what the worker
 // is changing.
@@ -52,6 +52,8 @@ struct Shown {
     bool several = false;
     std::string last_replaced;
     std::string name;
+    /// How the user chose to sync: `auto`, `pc` or `cloud` (`Config::link`).
+    std::string link_mode = "auto";
 };
 
 std::string row_key(const Row& r);
@@ -73,12 +75,17 @@ public:
     /// A game's icon (JPEG), if the system has one.
     std::shared_ptr<Bytes> icon(uint64_t title);
 
-    /// The PC if it answers, else the cloud; then read the saves.
+    /// Connect the way the user chose (the PC, the cloud, or the PC if it
+    /// answers and else the cloud); then read the saves.
     void connect(std::function<void()> done);
     /// Read the saves again and ask how each stands.
     void refresh(std::function<void()> done);
     /// Ask again without reading the saves (while the PC is still checking).
     void recheck(std::function<void()> done);
+    /// Sync through `mode` (`auto`, `pc`, `cloud`) from now on, and connect so.
+    void set_link(const std::string& mode, std::function<void()> done);
+    /// Back up one game. While the PC is still checking it with the cloud,
+    /// this waits for the answer (up to a minute) instead of refusing.
     void backup(const std::string& key, std::function<void(bool, std::string)> done);
     void backup_all(std::function<void(int, int)> done);
     void sources(const std::string& key, std::function<void(bool, Sources, std::string)> done);
@@ -98,6 +105,10 @@ public:
 
     /// What a long step is doing (called on the UI thread).
     std::function<void(const std::string&)> on_progress;
+    /// Called on the UI thread after every task, once its own `done` ran:
+    /// the screens keep asking the PC while it is still checking, whatever
+    /// asked last (a refresh, a backup, taking a save…).
+    std::function<void()> after_task;
 
 private:
     std::string version_;
@@ -119,9 +130,13 @@ private:
 
     void run(std::function<void()> work, std::function<void()> done);
     void make_engine();
+    bool connect_now();
     bool use_pc();
     bool use_cloud();
+    /// The cloud, for a Switch set to use only it.
+    bool use_cloud_only();
     void read_and_ask();
+    bool wait_for_check(const std::string& key);
     void publish();
     Row* row(const std::string& key);
 };

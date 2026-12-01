@@ -38,6 +38,11 @@ std::string link_text(const Shown& s) {
             out = trf("link/direct", s.cloud);
             break;
         case Link::Offline:
+            // Set to use only the cloud: what stops it is the cloud's.
+            if (s.link_mode == "cloud") {
+                out = trf("link/offline_cloud", s.link_error);
+                break;
+            }
             out = trf("link/offline", s.link_error);
             if (s.cloud.empty()) out += "\n" + tr("link/offline_no_cloud");
             break;
@@ -243,6 +248,27 @@ brls::View* settings_tab() {
     box->addView(cell(tr("settings/device_id"), App::get().cfg.device_id));
     box->addView(note(tr("settings/set_on_pc")));
     box->addView(header(tr("settings/connection")));
+    // How to sync: the PC when it answers (else the cloud), only the PC, or
+    // only the cloud.
+    static const std::vector<std::string> MODES = {"auto", "pc", "cloud"};
+    int chosen = (int)(std::find(MODES.begin(), MODES.end(), s.link_mode) - MODES.begin());
+    auto* how = new brls::SelectorCell();
+    how->init(tr("settings/link"), {tr("settings/link_auto"), tr("settings/link_pc"), tr("settings/link_cloud")}, chosen < 3 ? chosen : 0,
+              [](int i) {
+                  std::string mode = MODES[i < 3 && i >= 0 ? i : 0];
+                  if (mode == App::get().shown().link_mode) return;
+                  busy(tr("busy/connecting"));
+                  App::get().set_link(mode, [] {
+                      busy_done([] {
+                          MainActivity::reload();
+                          GameActivity::reload();
+                          Shown now = App::get().shown();
+                          if (now.link == Link::Offline) message(now.link_error.empty() ? tr("list/offline") : now.link_error);
+                      });
+                  });
+              });
+    box->addView(how);
+    box->addView(note(tr("settings/link_explained")));
     box->addView(cell(tr("settings/pc"), s.pc_name.empty() ? s.pc_host : s.pc_name + "  (" + s.pc_host + ")"));
     std::string now = s.link == Link::Pc ? tr("settings/now_pc") : s.link == Link::Direct ? tr("settings/now_direct") : tr("settings/now_none");
     box->addView(cell(tr("settings/now"), now));
@@ -306,6 +332,8 @@ void set_version_text(const std::string& v) {
 
 MainActivity::MainActivity() {
     main_activity = this;
+    // Whatever asked the PC last, keep asking while it is still checking.
+    App::get().after_task = [] { schedule_recheck(); };
 }
 
 MainActivity::~MainActivity() {

@@ -5,7 +5,13 @@
 #include "switch_store.hpp"
 
 #include <borealis.hpp>
+#include <chrono>
 #include <cstdio>
+#include <thread>
+#ifdef __SWITCH__
+#include <arpa/inet.h>
+#include <switch.h>
+#endif
 
 std::string row_key(const Row& r) {
     return title_hex(r.game.title) + "@" + r.user;
@@ -25,6 +31,7 @@ void App::init(const std::string& version) {
     shown_.name = cfg.name.empty() ? cfg.device_name : cfg.name;
     shown_.pc_name = cfg.pc_name;
     shown_.pc_host = cfg.pc_host;
+    shown_.link_mode = cfg.link;
 }
 
 Shown App::shown() {
@@ -42,8 +49,9 @@ void App::run(std::function<void()> work, std::function<void()> done) {
     brls::async([this, work, done] {
         work();
         publish();
-        brls::sync([done] {
+        brls::sync([this, done] {
             if (done) done();
+            if (after_task) after_task();
         });
     });
 }
@@ -163,6 +171,7 @@ void App::publish() {
     s.rows = rows_;
     s.status = status_;
     s.name = cfg.name.empty() ? cfg.device_name : cfg.name;
+    s.link_mode = cfg.link;
     if (engine_) {
         for (const auto& r : rows_) s.undoable[row_key(r)] = engine_->can_undo(r);
         s.checking = link_ != Link::Offline && engine_->checking(rows_);
@@ -181,26 +190,53 @@ Row* App::row(const std::string& key) {
     return nullptr;
 }
 
+bool App::use_cloud_only() {
+    if (use_cloud()) return true;
+    // Without the settings the PC gives once, the Switch can't.
+    link_error_ = text::NO_CLOUD_YET();
+    return false;
+}
+
+bool App::connect_now() {
+    if (!engine_) make_engine();
+    link_error_.clear();
+    status_.clear();
+    bool ok;
+    if (cfg.link == "cloud") {
+        ok = use_cloud_only();
+    } else if (cfg.link == "pc") {
+        ok = use_pc();
+    } else {
+        ok = use_pc() || use_cloud();
+    }
+    if (ok) {
+        read_and_ask();
+    } else {
+        link_ = Link::Offline;
+        rows_.clear();
+    }
+    return ok;
+}
+
 void App::connect(std::function<void()> done) {
-    run(
-        [this] {
-            if (!engine_) make_engine();
-            link_error_.clear();
-            status_.clear();
-            if (use_pc() || use_cloud()) {
-                read_and_ask();
-            } else {
-                link_ = Link::Offline;
-                rows_.clear();
-            }
-        },
-        done);
+    run([this] { connect_now(); }, done);
 }
 
 void App::refresh(std::function<void()> done) {
     run(
         [this] {
             if (!engine_) make_engine();
+            if (cfg.link == "cloud" || cfg.link == "pc") {
+                Link want = cfg.link == "cloud" ? Link::Direct : Link::Pc;
+                bool ok = link_ == want || (want == Link::Direct ? use_cloud_only() : use_pc());
+                if (!ok) {
+                    link_ = Link::Offline;
+                    rows_.clear();
+                    return;
+                }
+                read_and_ask();
+                return;
+            }
             // Back on the network (or gone from it): the PC first.
             if (link_ != Link::Pc && use_pc()) {
                 read_and_ask();
@@ -210,6 +246,17 @@ void App::refresh(std::function<void()> done) {
             read_and_ask();
             // The PC went away meanwhile: the cloud, if this Switch may.
             if (link_ == Link::Pc && !status_.empty() && client_.protocol >= 4 && use_cloud()) read_and_ask();
+        },
+        done);
+}
+
+void App::set_link(const std::string& mode, std::function<void()> done) {
+    run(
+        [this, mode] {
+            cfg.link = mode == "pc" || mode == "cloud" ? mode : "auto";
+            config_save(cfg, CONFIG_PATH);
+            link_ = Link::None;
+            connect_now();
         },
         done);
 }
@@ -224,11 +271,37 @@ void App::recheck(std::function<void()> done) {
         done);
 }
 
+bool App::wait_for_check(const std::string& key) {
+    // `key`: one game; empty: every game.
+    auto checking = [this, &key] {
+        for (const auto& r : rows_)
+            if ((key.empty() || row_key(r) == key) && r.readable && r.remote.status == "checking") return true;
+        return false;
+    };
+    // The PC answers at once from what it knows; a game it hasn't listed in
+    // the cloud yet is "checking" until it has (seconds on a slow cloud).
+    for (int i = 0; i < 30 && checking(); i++) {
+        if (engine_->progress) engine_->progress(text::WAITING_FOR_PC());
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+        std::string err;
+        if (!engine_->recheck(rows_, err)) {
+            status_ = err;
+            return false;
+        }
+    }
+    return true;
+}
+
 void App::backup(const std::string& key, std::function<void(bool, std::string)> done) {
     auto ok = std::make_shared<bool>(false);
     auto msg = std::make_shared<std::string>();
     run(
         [this, key, ok, msg] {
+            if (!row(key)) return;
+            if (!wait_for_check(key)) {
+                *msg = status_;
+                return;
+            }
             Row* r = row(key);
             if (!r) return;
             std::string err;
@@ -243,6 +316,7 @@ void App::backup_all(std::function<void(int, int)> done) {
     auto counts = std::make_shared<std::pair<int, int>>(0, 0);
     run(
         [this, counts] {
+            if (!wait_for_check("")) return;
             for (auto& r : rows_) {
                 const std::string& st = r.remote.status;
                 if (!r.readable || !(st == "upload" || st == "localNewer" || st == "conflict")) continue;
@@ -300,10 +374,33 @@ void App::undo(const std::string& key, std::function<void(bool, std::string)> do
         [done, ok, msg] { done(*ok, *msg); });
 }
 
+/// Where to ask for PCs: the whole network, this network's own broadcast
+/// address (some Wi-Fi drops 255.255.255.255), and the PC this Switch was
+/// paired with, straight (still known after the PC forgot the Switch).
+static std::vector<std::string> discovery_targets(const std::string& known_pc) {
+    std::vector<std::string> out{"255.255.255.255"};
+#ifdef __SWITCH__
+    if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User))) {
+        u32 ip = 0, mask = 0, gateway = 0, dns1 = 0, dns2 = 0;
+        if (R_SUCCEEDED(nifmGetCurrentIpConfigInfo(&ip, &mask, &gateway, &dns1, &dns2)) && ip != 0) {
+            // Network byte order, like in_addr.
+            if (mask == 0) mask = htonl(0xFFFFFF00u);
+            in_addr b{};
+            b.s_addr = (ip & mask) | ~mask;
+            out.push_back(inet_ntoa(b));
+        }
+        nifmExit();
+    }
+#endif
+    if (!known_pc.empty()) out.push_back(known_pc);
+    return out;
+}
+
 void App::discover(std::function<void(std::vector<FoundPc>)> done) {
     auto found = std::make_shared<std::vector<FoundPc>>();
-    brls::async([found, done] {
-        *found = ::discover(2500);
+    std::string known = shown().pc_host;
+    brls::async([found, done, known] {
+        *found = ::discover(3000, discovery_targets(known));
         brls::sync([found, done] { done(*found); });
     });
 }
@@ -346,6 +443,9 @@ void App::pair(FoundPc pc, std::string fingerprint, std::string code, std::funct
             cfg.pc_name = name;
             cfg.pc_fingerprint = c.fingerprint;
             cfg.token = c.token;
+            // A PC was just paired: the cloud settings of the old one are
+            // gone (below), so "only the cloud" couldn't connect.
+            if (cfg.link == "cloud") cfg.link = "auto";
             config_save(cfg, CONFIG_PATH);
             *msg = name;
             // Another PC: what this Switch knew of the old one's cloud is gone.

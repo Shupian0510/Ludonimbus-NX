@@ -10,9 +10,9 @@ It looks and works like the Switch's own menus, in the system's language (Englis
 
 1. **On the PC**: Ludonimbus 1.0 or later → Settings → Switch → turn on **Allow Switch connections**. When Windows asks whether Ludonimbus may use the network, choose **Private networks**.
 2. **On the Switch**: copy `ludonimbus.nro` to `sdmc:/switch/` and open it from the homebrew menu.
-3. Pick the PC from the list (or enter its address), check that the 16-character certificate fingerprint matches the one in the PC's Switch settings, press **Pair a new Switch** on the PC and type its 6-digit code.
+3. Pick the PC from the list (or enter its address, shown on the PC under Settings → Switch, if your router doesn't pass broadcasts on), check that the 16-character certificate fingerprint matches the one in the PC's Switch settings, press **Pair a new Switch** on the PC and type its 6-digit code.
 
-Everything else is set on the PC (Settings → Switch): the Switch's name, which of its users are backed up, whether a user shares saves with users of the same name on your other Switches, and whether the Switch may reach the cloud itself.
+Everything else is set on the PC (Settings → Switch): the Switch's name, which of its users are backed up, whether a user shares saves with users of the same name on your other Switches, and whether the Switch may reach the cloud itself. The Switch itself only chooses how it syncs (Settings → **Sync through**): *Automatic* (the PC while it's on, the cloud directly while it's off), *Only the PC*, or *Only the cloud, directly*.
 
 ## Use
 
@@ -28,7 +28,7 @@ The sidebar has a tab per user whose saves are backed up, then Settings and Abou
 
 On a game's page:
 
-- **Back up** puts its saves in the cloud. It never overwrites anything: when another Switch saved meanwhile, both versions stay.
+- **Back up** puts its saves in the cloud. It never overwrites anything: when another Switch saved meanwhile, both versions stay. While the PC is still checking the game with the cloud, it waits for the answer first.
 - **Take a save…** lists what you can take: this Switch's newest, the kept ones, your other Switches', the PC's and other versions. The saves that are on the Switch are kept in the cloud first.
 - **Undo the last take** puts back what was there, while you haven't played since.
 
@@ -36,7 +36,7 @@ A game that has no save on this Switch yet gets one when you take a save, as the
 
 ### Without the PC
 
-Turn on **Direct cloud access** for this Switch on the PC (Settings → Switch). From then on, when the PC doesn't answer, the Switch:
+Turn on **Direct cloud access** for this Switch on the PC (Settings → Switch) and connect the Switch through the PC once. From then on, when the PC doesn't answer (or always, with **Sync through → Only the cloud, directly** on the Switch), the Switch:
 
 - backs up straight to the cloud (into its inbox there); the PC files those backups into the history the next time it runs, and the game shows *Backed up (waiting for the PC)* until then;
 - can take the newest save of each game, which the PC keeps ready for it.

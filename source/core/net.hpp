@@ -36,6 +36,11 @@ struct FoundPc {
     std::string fingerprint;
 };
 
-/// Ask the local network for PCs running Ludonimbus (UDP broadcast on
-/// 47717, or to `target` only), collecting answers for `timeout_ms`.
+/// Ask the local network for PCs running Ludonimbus (UDP on 47717): the
+/// question goes to every address in `targets` (broadcast addresses, a PC
+/// known before) three times over the first second, since Wi-Fi drops
+/// broadcasts without sending them again; answers are collected for
+/// `timeout_ms`, one per PC.
+std::vector<FoundPc> discover(int timeout_ms, const std::vector<std::string>& targets);
+/// The same, to the whole network (255.255.255.255) or to `target` only.
 std::vector<FoundPc> discover(int timeout_ms, const std::string& target = "");

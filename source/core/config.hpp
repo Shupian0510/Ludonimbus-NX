@@ -44,6 +44,10 @@ struct Config {
     std::string pc_name;
     std::string pc_fingerprint;
     std::string token;
+    /// How this Switch syncs, as the user chose in Settings: `auto` (the PC
+    /// when it answers, else the cloud), `pc` (only the PC), `cloud` (only
+    /// the cloud, with the settings the PC gave once).
+    std::string link = "auto";
     /// By user id (32 hex digits).
     std::map<std::string, UserPref> users;
     /// Per game and user: `<title id>@<user>`.

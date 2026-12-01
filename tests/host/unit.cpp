@@ -3,24 +3,35 @@
 // settings, the three cloud stores against a stand-in for HTTP, and a
 // Switch reaching the cloud itself: backups into its inbox, the outbox and
 // seen.json the PC writes read back, taking the newest version and undoing
-// it, a refused backup put back, users the PC doesn't know left out.
+// it, a refused backup put back, users the PC doesn't know left out. And
+// how the user chose to sync, kept; discovery asking every address three
+// times and listing each PC once.
 //
 //   unit_test <work dir>
 #include "cloud.hpp"
 #include "config.hpp"
 #include "direct.hpp"
 #include "folder_store.hpp"
+#include "net.hpp"
 #include "sealed.hpp"
 #include "strings.hpp"
 #include "sync.hpp"
 #include "zipio.hpp"
 
 #include <algorithm>
+#include <arpa/inet.h>
+#include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <jansson.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -439,6 +450,78 @@ static void direct(const fs::path& work) {
     check(!dc.job_file("01SOMEOLDVERSION", none) && dc.error == text::ONLY_WITH_PC(), "an older version: only with the PC");
 }
 
+/// How the user chose to sync is kept; anything else reads as automatic.
+static void connection_choice(const fs::path& work) {
+    std::string path = (work / "choice" / "config.json").string();
+    Config c = config_load(path);
+    check(c.link == "auto", "a new Switch syncs automatically");
+    c.link = "cloud";
+    config_save(c, path);
+    check(config_load(path).link == "cloud", "only the cloud is kept");
+    std::string text = get(path);
+    size_t at = text.find("\"cloud\"");
+    put(path, text.replace(at, 7, "\"sideways\""));
+    check(config_load(path).link == "auto", "an unknown choice reads as automatic");
+}
+
+/// A PC answering discovery on 47717 (all addresses), counting questions.
+struct FakePc {
+    std::atomic<int> asked{0};
+    std::atomic<bool> stop{false};
+    std::thread t;
+    bool ok = false;
+
+    FakePc() {
+        int fd = socket(AF_INET, SOCK_DGRAM, 0);
+        int yes = 1;
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(47717);
+        a.sin_addr.s_addr = htonl(INADDR_ANY);
+        ok = fd >= 0 && bind(fd, (sockaddr*)&a, sizeof a) == 0;
+        if (!ok) {
+            if (fd >= 0) close(fd);
+            return;
+        }
+        t = std::thread([this, fd] {
+            char buf[64];
+            while (!stop) {
+                pollfd p{fd, POLLIN, 0};
+                if (poll(&p, 1, 50) <= 0) continue;
+                sockaddr_in from{};
+                socklen_t len = sizeof from;
+                ssize_t n = recvfrom(fd, buf, sizeof buf, 0, (sockaddr*)&from, &len);
+                if (n != 19 || memcmp(buf, "LUDONIMBUS_DISCOVER", 19) != 0) continue;
+                asked++;
+                const char* reply = "{\"app\":\"ludonimbus\",\"name\":\"DESKTOP\",\"port\":47716,\"fingerprint\":\"ab12\"}";
+                sendto(fd, reply, strlen(reply), 0, (sockaddr*)&from, len);
+            }
+            close(fd);
+        });
+    }
+    ~FakePc() {
+        stop = true;
+        if (t.joinable()) t.join();
+    }
+};
+
+/// Discovery asks every address three times (Wi-Fi drops broadcasts) and
+/// lists each PC once, whatever address it answered from.
+static void discovery() {
+    FakePc pc;
+    if (!pc.ok) {
+        check(false, "port 47717 is free for a stand-in PC");
+        return;
+    }
+    auto found = discover(1200, std::vector<std::string>{"127.0.0.1", "127.0.0.1", "not an address", ""});
+    check(found.size() == 1 && found[0].name == "DESKTOP" && found[0].port == 47716 && found[0].fingerprint == "ab12", "the PC is found once");
+    check(pc.asked == 3, "asked three times, the same address once: " + std::to_string(pc.asked.load()));
+    pc.asked = 0;
+    found = discover(1200, std::vector<std::string>{"127.0.0.1", "127.0.0.2"});
+    check(found.size() == 1 && pc.asked == 6, "one PC answering on two addresses is listed once: " + std::to_string(found.size()));
+}
+
 int main(int argc, char** argv) {
     fs::path work = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "ludonimbus-unit";
     fs::remove_all(work);
@@ -451,6 +534,8 @@ int main(int argc, char** argv) {
     s3();
     drive();
     direct(work);
+    connection_choice(work);
+    discovery();
     printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
     return failures ? 1 : 0;
 }
