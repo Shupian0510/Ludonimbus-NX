@@ -1,0 +1,359 @@
+#include "app.hpp"
+
+#include "core/sealed.hpp"
+#include "core/strings.hpp"
+#include "switch_store.hpp"
+
+#include <borealis.hpp>
+#include <cstdio>
+
+std::string row_key(const Row& r) {
+    return title_hex(r.game.title) + "@" + r.user;
+}
+
+App& App::get() {
+    static App app;
+    return app;
+}
+
+void App::init(const std::string& version) {
+    version_ = version;
+    cfg = config_load(CONFIG_PATH);
+    std::string json;
+    CloudSettings s;
+    if (unseal_file(CLOUD_PATH, json) && parse_cloud_settings(json, s)) shown_.cloud = s.describe();
+    shown_.name = cfg.name.empty() ? cfg.device_name : cfg.name;
+    shown_.pc_name = cfg.pc_name;
+    shown_.pc_host = cfg.pc_host;
+}
+
+Shown App::shown() {
+    std::lock_guard<std::mutex> g(lock_);
+    return shown_;
+}
+
+std::shared_ptr<Bytes> App::icon(uint64_t title) {
+    std::lock_guard<std::mutex> g(lock_);
+    auto it = icons_.find(title);
+    return it == icons_.end() ? nullptr : it->second;
+}
+
+void App::run(std::function<void()> work, std::function<void()> done) {
+    brls::async([this, work, done] {
+        work();
+        publish();
+        brls::sync([done] {
+            if (done) done();
+        });
+    });
+}
+
+void App::make_engine() {
+    engine_ = std::make_unique<SyncEngine>(
+        client_, cfg, CONFIG_PATH, version_,
+        [] {
+            std::vector<UserInfo> out;
+            for (const auto& u : switch_users()) out.push_back(UserInfo{uid_hex(u.uid), u.name});
+            return out;
+        },
+        [](const std::string& uid, bool first) -> std::unique_ptr<SaveStore> {
+            AccountUid u{};
+            parse_uid(uid, u);
+            return std::make_unique<SwitchStore>(u, first);
+        });
+    engine_->progress = [this](const std::string& what) {
+        brls::sync([this, what] {
+            if (on_progress) on_progress(what);
+        });
+        return true;
+    };
+}
+
+bool App::use_pc() {
+    client_.host = cfg.pc_host;
+    client_.port = cfg.pc_port;
+    client_.fingerprint = cfg.pc_fingerprint;
+    client_.token = cfg.token;
+    std::string name;
+    bool pairing = false;
+    // A PC that is off never answers: don't wait long.
+    if (!client_.hello(name, pairing, 4000)) {
+        link_error_ = client_.error;
+        return false;
+    }
+    if (client_.protocol < PROTOCOL_MIN || client_.protocol > PROTOCOL) {
+        link_error_ = client_.protocol < PROTOCOL_MIN ? text::tr("pc_too_old", "Ludonimbus on the PC is too old for this app: update it")
+                                                      : text::tr("app_too_old", "This app is too old for Ludonimbus on the PC: update it");
+        return false;
+    }
+    if (!name.empty() && name != cfg.pc_name) {
+        cfg.pc_name = name;
+        config_save(cfg, CONFIG_PATH);
+    }
+    // How to reach the cloud while the PC is away (protocol 4): kept sealed
+    // on the SD card, or forgotten when the owner turned it off.
+    std::string json;
+    CloudSettings s;
+    switch (client_.cloud_settings(json)) {
+        case CloudAnswer::Given:
+            if (parse_cloud_settings(json, s) && seal_to_file(json, CLOUD_PATH)) {
+                direct_state_ = DirectState::On;
+                std::lock_guard<std::mutex> g(lock_);
+                shown_.cloud = s.describe();
+            }
+            break;
+        case CloudAnswer::Off:
+            remove(CLOUD_PATH);
+            direct_state_ = DirectState::Off;
+            break;
+        case CloudAnswer::Unsupported:
+            remove(CLOUD_PATH);
+            direct_state_ = DirectState::Unsupported;
+            direct_note_ = client_.error;
+            break;
+        case CloudAnswer::TooOld:
+            direct_state_ = DirectState::TooOld;
+            break;
+        case CloudAnswer::Failed:
+            break;
+    }
+    if (direct_state_ != DirectState::On) {
+        std::lock_guard<std::mutex> g(lock_);
+        if (direct_state_ == DirectState::Off || direct_state_ == DirectState::Unsupported) shown_.cloud.clear();
+    }
+    engine_->use(client_);
+    link_ = Link::Pc;
+    return true;
+}
+
+bool App::use_cloud() {
+    std::string json;
+    CloudSettings s;
+    if (!unseal_file(CLOUD_PATH, json) || !parse_cloud_settings(json, s)) return false;
+    if (!http_) http_ = make_http(CA_PATH, "Ludonimbus-NX/" + version_);
+    store_ = make_store(s, *http_);
+    if (!store_) return false;
+    direct_ = std::make_unique<DirectClient>(*store_, s, cfg);
+    engine_->use(*direct_);
+    link_ = Link::Direct;
+    std::lock_guard<std::mutex> g(lock_);
+    shown_.cloud = s.describe();
+    return true;
+}
+
+void App::read_and_ask() {
+    std::string err;
+    status_ = engine_->refresh(rows_, err) ? "" : err;
+    std::lock_guard<std::mutex> g(lock_);
+    for (auto& r : rows_) {
+        if (r.game.icon.empty()) continue;
+        if (!icons_.count(r.game.title)) icons_[r.game.title] = std::make_shared<Bytes>(std::move(r.game.icon));
+        r.game.icon.clear();
+    }
+}
+
+void App::publish() {
+    Shown s;
+    s.link = link_;
+    s.link_error = link_error_;
+    s.pc_name = cfg.pc_name;
+    s.pc_host = cfg.pc_host;
+    s.direct = direct_state_;
+    s.direct_note = direct_note_;
+    s.rows = rows_;
+    s.status = status_;
+    s.name = cfg.name.empty() ? cfg.device_name : cfg.name;
+    if (engine_) {
+        for (const auto& r : rows_) s.undoable[row_key(r)] = engine_->can_undo(r);
+        s.checking = link_ != Link::Offline && engine_->checking(rows_);
+        s.several = engine_->several_users();
+        s.pc_error = engine_->pc_error();
+        s.last_replaced = engine_->last_replaced;
+    }
+    std::lock_guard<std::mutex> g(lock_);
+    s.cloud = shown_.cloud;
+    shown_ = std::move(s);
+}
+
+Row* App::row(const std::string& key) {
+    for (auto& r : rows_)
+        if (row_key(r) == key) return &r;
+    return nullptr;
+}
+
+void App::connect(std::function<void()> done) {
+    run(
+        [this] {
+            if (!engine_) make_engine();
+            link_error_.clear();
+            status_.clear();
+            if (use_pc() || use_cloud()) {
+                read_and_ask();
+            } else {
+                link_ = Link::Offline;
+                rows_.clear();
+            }
+        },
+        done);
+}
+
+void App::refresh(std::function<void()> done) {
+    run(
+        [this] {
+            if (!engine_) make_engine();
+            // Back on the network (or gone from it): the PC first.
+            if (link_ != Link::Pc && use_pc()) {
+                read_and_ask();
+                return;
+            }
+            if (link_ == Link::Offline && !use_cloud()) return;
+            read_and_ask();
+            // The PC went away meanwhile: the cloud, if this Switch may.
+            if (link_ == Link::Pc && !status_.empty() && client_.protocol >= 4 && use_cloud()) read_and_ask();
+        },
+        done);
+}
+
+void App::recheck(std::function<void()> done) {
+    run(
+        [this] {
+            if (!engine_ || link_ == Link::Offline) return;
+            std::string err;
+            status_ = engine_->recheck(rows_, err) ? "" : err;
+        },
+        done);
+}
+
+void App::backup(const std::string& key, std::function<void(bool, std::string)> done) {
+    auto ok = std::make_shared<bool>(false);
+    auto msg = std::make_shared<std::string>();
+    run(
+        [this, key, ok, msg] {
+            Row* r = row(key);
+            if (!r) return;
+            std::string err;
+            *ok = engine_->backup(*r, err);
+            if (!*ok) r->note = err;
+            *msg = *ok ? r->note : err;
+        },
+        [done, ok, msg] { done(*ok, *msg); });
+}
+
+void App::backup_all(std::function<void(int, int)> done) {
+    auto counts = std::make_shared<std::pair<int, int>>(0, 0);
+    run(
+        [this, counts] {
+            for (auto& r : rows_) {
+                const std::string& st = r.remote.status;
+                if (!r.readable || !(st == "upload" || st == "localNewer" || st == "conflict")) continue;
+                std::string err;
+                if (engine_->backup(r, err)) {
+                    counts->first++;
+                } else {
+                    r.note = err;
+                    counts->second++;
+                }
+            }
+        },
+        [done, counts] { done(counts->first, counts->second); });
+}
+
+void App::sources(const std::string& key, std::function<void(bool, Sources, std::string)> done) {
+    auto ok = std::make_shared<bool>(false);
+    auto list = std::make_shared<Sources>();
+    auto err = std::make_shared<std::string>();
+    run(
+        [this, key, ok, list, err] {
+            Row* r = row(key);
+            if (r) *ok = engine_->sources(*r, *list, *err);
+        },
+        [done, ok, list, err] { done(*ok, *list, *err); });
+}
+
+void App::take(const std::string& key, Sources list, Source item, std::function<void(bool, std::string)> done) {
+    auto ok = std::make_shared<bool>(false);
+    auto msg = std::make_shared<std::string>();
+    run(
+        [this, key, list, item, ok, msg] {
+            Row* r = row(key);
+            if (!r) return;
+            std::string err;
+            *ok = engine_->take(*r, list, item, err);
+            if (!*ok) r->note = err;
+            *msg = *ok ? r->note : err;
+        },
+        [done, ok, msg] { done(*ok, *msg); });
+}
+
+void App::undo(const std::string& key, std::function<void(bool, std::string)> done) {
+    auto ok = std::make_shared<bool>(false);
+    auto msg = std::make_shared<std::string>();
+    run(
+        [this, key, ok, msg] {
+            Row* r = row(key);
+            if (!r) return;
+            std::string err;
+            *ok = engine_->undo(*r, err);
+            if (!*ok) r->note = err;
+            *msg = *ok ? r->note : err;
+        },
+        [done, ok, msg] { done(*ok, *msg); });
+}
+
+void App::discover(std::function<void(std::vector<FoundPc>)> done) {
+    auto found = std::make_shared<std::vector<FoundPc>>();
+    brls::async([found, done] {
+        *found = ::discover(2500);
+        brls::sync([found, done] { done(*found); });
+    });
+}
+
+void App::hello(FoundPc pc, std::function<void(Hello)> done) {
+    auto h = std::make_shared<Hello>();
+    brls::async([pc, h, done] {
+        Client c;
+        c.host = pc.host;
+        c.port = pc.port;
+        h->ok = c.hello(h->name, h->pairing, 6000);
+        h->fingerprint = c.fingerprint;
+        h->protocol = c.protocol;
+        h->error = c.error;
+        if (h->ok && !pc.fingerprint.empty() && pc.fingerprint != c.fingerprint) {
+            h->ok = false;
+            h->error = text::tr("cert_mismatch", "The PC answered with another certificate than it announced. Not paired.");
+        }
+        brls::sync([h, done] { done(*h); });
+    });
+}
+
+void App::pair(FoundPc pc, std::string fingerprint, std::string code, std::function<void(bool, std::string)> done) {
+    auto ok = std::make_shared<bool>(false);
+    auto msg = std::make_shared<std::string>();
+    run(
+        [this, pc, fingerprint, code, ok, msg] {
+            Client c;
+            c.host = pc.host;
+            c.port = pc.port;
+            c.fingerprint = fingerprint;
+            std::string name;
+            *ok = c.pair(code, cfg.device_id, cfg.device_name, name);
+            if (!*ok) {
+                *msg = c.error;
+                return;
+            }
+            cfg.pc_host = pc.host;
+            cfg.pc_port = pc.port;
+            cfg.pc_name = name;
+            cfg.pc_fingerprint = c.fingerprint;
+            cfg.token = c.token;
+            config_save(cfg, CONFIG_PATH);
+            *msg = name;
+            // Another PC: what this Switch knew of the old one's cloud is gone.
+            remove(CLOUD_PATH);
+            link_ = Link::None;
+            direct_state_ = DirectState::Unknown;
+            std::lock_guard<std::mutex> g(lock_);
+            shown_.cloud.clear();
+        },
+        [done, ok, msg] { done(*ok, *msg); });
+}

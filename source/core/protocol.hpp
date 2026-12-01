@@ -1,13 +1,19 @@
-// The calls of docs/nx-protocol.md (protocol 3) to the paired PC.
+// The calls of docs/nx-protocol.md (protocol 4) to the paired PC, and what
+// the sync engine needs from whatever it talks to (`Remote`): the PC on the
+// network, or the cloud itself while the PC is away (direct.hpp).
 #pragma once
 
 #include "util.hpp"
 
+#include <map>
 #include <string>
 #include <vector>
 
-/// The protocol version this app speaks.
-const int PROTOCOL = 3;
+/// The protocol version this app speaks. PCs of protocol 3 still work,
+/// without direct cloud access.
+const int PROTOCOL = 4;
+/// The oldest PC protocol this app works with.
+const int PROTOCOL_MIN = 3;
 
 struct Snapshot {
     std::string id;
@@ -48,6 +54,8 @@ struct GameStatus {
     Newer newer;
     /// The PC still holds a version of this game for the cloud.
     bool pending = false;
+    /// This Switch's newest backup waits in its inbox for the PC (protocol 4).
+    bool in_inbox = false;
 };
 
 /// A user account on this Switch, as reported to the PC.
@@ -134,13 +142,33 @@ struct Upload {
     std::string from, from_line, how;
 };
 
-class Client {
+/// What became of one of this Switch's backups in its inbox (protocol 4).
+struct InboxResult {
+    /// Taken into the player's save line, as version `id`.
+    bool ok = false;
+    std::string id;
+    /// Why it was refused.
+    std::string error;
+};
+
+/// A backup in the inbox before the PC took it in: `inbox:<ULID>`.
+inline bool is_inbox_id(const std::string& id) { return id.rfind("inbox:", 0) == 0; }
+/// The inbox file of such an id: `<ULID>.zip`.
+inline std::string inbox_file(const std::string& id) { return id.substr(6) + ".zip"; }
+
+typedef struct json_t json_t;
+/// `{"<ULID>.zip": {"ok", "id", "error"}}` (seen.json's `files`, or the
+/// answer of `POST /nx/v1/inbox`).
+bool parse_inbox_results(json_t* files, std::map<std::string, InboxResult>& out);
+
+/// The query of an upload over the network, also what an inbox backup
+/// carries in its zip comment (docs/nx-protocol.md).
+std::string upload_query(const Upload& how);
+
+/// What the sync engine talks to.
+class Remote {
 public:
-    std::string host;
-    int port = 47716;
-    /// The pinned certificate fingerprint (empty while pairing).
-    std::string fingerprint;
-    std::string token;
+    virtual ~Remote() = default;
     /// The last error, for showing.
     std::string error;
     /// The last upload was refused: the cloud has a newer version (`conflict_head`).
@@ -148,27 +176,71 @@ public:
     Snapshot conflict_head;
     /// The last upload went on top of an older version: the line forked.
     bool forked = false;
+
+    /// How each game of each user stands, at once, and what the owner set
+    /// for this Switch.
+    virtual bool status(const std::vector<UserInfo>& users, const std::vector<StatusItem>& items, const std::string& client_version, StatusAnswer& out) = 0;
+    /// The saves of `user` the Switch can take, by where they come from.
+    virtual bool sources(uint64_t title, const std::string& user, Sources& out) = 0;
+    /// Put a game's saves in the cloud. Returns the version id (`inbox:<ULID>`
+    /// while only the inbox has it).
+    virtual bool upload(uint64_t title, const Files& files, const Upload& how, std::string& id) = 0;
+    /// Downloads: started, asked how they go (`state`: working | done |
+    /// failed, see `error`), then fetched. `line`: another save line of the
+    /// game (from `sources`); `base`: the user's version whose other files
+    /// go along with a converted one.
+    virtual bool start_download(uint64_t title, const std::string& id, const std::string& user, const std::string& line, const std::string& base,
+                                std::string& job) = 0;
+    virtual bool job_state(const std::string& job, std::string& state, int& seconds) = 0;
+    virtual bool job_file(const std::string& job, Files& out) = 0;
+    /// What became of this Switch's backups in its inbox, by file name
+    /// (`<ULID>.zip`).
+    virtual bool inbox(std::map<std::string, InboxResult>& out) = 0;
+    /// Straight to the cloud, without the PC.
+    virtual bool direct() const { return false; }
+};
+
+/// What `GET /nx/v1/cloud` answered.
+enum class CloudAnswer {
+    /// Settings given (`json`).
+    Given,
+    /// Direct access is off for this Switch on the PC.
+    Off,
+    /// The cloud can't be reached from a Switch, or Google Drive isn't
+    /// signed in for it yet (`error` says which).
+    Unsupported,
+    /// The PC is older than protocol 4.
+    TooOld,
+    /// No answer (`error`).
+    Failed,
+};
+
+class Client : public Remote {
+public:
+    std::string host;
+    int port = 47716;
+    /// The pinned certificate fingerprint (empty while pairing).
+    std::string fingerprint;
+    std::string token;
     /// The PC's protocol version (from `hello`).
     int protocol = 0;
 
     /// `GET /nx/v1/hello`. Fills `fingerprint` when it was empty.
-    bool hello(std::string& pc_name, bool& pairing);
+    /// `connect_ms`: how long to wait for the PC to answer at all.
+    bool hello(std::string& pc_name, bool& pairing, int connect_ms = 5000);
     /// `POST /nx/v1/pair`: fills `token` on success.
     bool pair(const std::string& code, const std::string& device_id, const std::string& device_name, std::string& pc_name);
-    /// How the PC sees each game of each user, at once, and what the owner
-    /// set for this Switch.
-    bool status(const std::vector<UserInfo>& users, const std::vector<StatusItem>& items, const std::string& client_version, StatusAnswer& out);
-    /// The saves of `user` the Switch can take, by where they come from.
-    bool sources(uint64_t title, const std::string& user, Sources& out);
-    /// Upload a game's saves; the PC keeps them and sends them to the cloud
-    /// in the background. Returns the version id.
-    bool upload(uint64_t title, const Files& files, const Upload& how, std::string& id);
-    /// Downloads: the PC fetches the version from the cloud while this asks
-    /// how it's going. `line`: another save line of the game (from
-    /// `sources`); `base`: the user's version whose other files go along
-    /// with a converted one. `state`: working | done | failed (see `error`).
+    bool status(const std::vector<UserInfo>& users, const std::vector<StatusItem>& items, const std::string& client_version, StatusAnswer& out) override;
+    bool sources(uint64_t title, const std::string& user, Sources& out) override;
+    /// The PC keeps the saves and sends them to the cloud in the background.
+    bool upload(uint64_t title, const Files& files, const Upload& how, std::string& id) override;
+    /// The PC fetches the version from the cloud while this asks how it's going.
     bool start_download(uint64_t title, const std::string& id, const std::string& user, const std::string& line, const std::string& base,
-                        std::string& job);
-    bool job_state(const std::string& job, std::string& state, int& seconds);
-    bool job_file(const std::string& job, Files& out);
+                        std::string& job) override;
+    bool job_state(const std::string& job, std::string& state, int& seconds) override;
+    bool job_file(const std::string& job, Files& out) override;
+    /// `POST /nx/v1/inbox`: the PC takes this Switch's inbox in now.
+    bool inbox(std::map<std::string, InboxResult>& out) override;
+    /// `GET /nx/v1/cloud`: how this Switch reaches the cloud itself.
+    CloudAnswer cloud_settings(std::string& json);
 };

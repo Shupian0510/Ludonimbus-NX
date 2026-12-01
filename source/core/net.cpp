@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <jansson.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/error.h>
@@ -41,7 +42,7 @@ int bio_recv(void* ctx, unsigned char* buf, size_t len) {
     return (int)n;
 }
 
-int connect_to(const std::string& host, int port, std::string& err) {
+int connect_to(const std::string& host, int port, int connect_ms, std::string& err) {
     addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
@@ -57,16 +58,37 @@ int connect_to(const std::string& host, int port, std::string& err) {
         err = "no socket";
         return -1;
     }
+    // Connect without blocking, waiting only `connect_ms` for the PC: one
+    // that is off or gone never answers.
+    int flags = fcntl(fd, F_GETFL, 0);
+    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    int r = connect(fd, res->ai_addr, res->ai_addrlen);
+    if (r != 0 && errno == EINPROGRESS) {
+        pollfd p{fd, POLLOUT, 0};
+        r = poll(&p, 1, connect_ms);
+        if (r > 0) {
+            int so_error = 0;
+            socklen_t len = sizeof so_error;
+            getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len);
+            r = so_error == 0 ? 0 : -1;
+            errno = so_error;
+        } else {
+            if (r == 0) errno = ETIMEDOUT;
+            r = -1;
+        }
+    }
+    if (r != 0) {
+        err = "can't connect to " + host + ":" + port_s + " (" + strerror(errno) + ")";
+        close(fd);
+        freeaddrinfo(res);
+        return -1;
+    }
+    fcntl(fd, F_SETFL, flags);
     // The PC answers at once, except for an upload: it checks the cloud's
     // newest version first (a few seconds on a slow cloud).
     timeval tv{60, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    if (connect(fd, res->ai_addr, res->ai_addrlen) != 0) {
-        err = "can't connect to " + host + ":" + port_s + " (" + strerror(errno) + ")";
-        close(fd);
-        fd = -1;
-    }
     freeaddrinfo(res);
     return fd;
 }
@@ -114,9 +136,9 @@ bool parse_response(const Bytes& raw, HttpResponse& out) {
 }  // namespace
 
 HttpResponse https_request(const std::string& host, int port, const std::string& method, const std::string& path,
-                           const std::string& pin, const std::string& token, const Bytes& body, const char* content_type) {
+                           const std::string& pin, const std::string& token, const Bytes& body, const char* content_type, int connect_ms) {
     HttpResponse out;
-    int fd = connect_to(host, port, out.error);
+    int fd = connect_to(host, port, connect_ms, out.error);
     if (fd < 0) return out;
 
     mbedtls_ssl_context ssl;

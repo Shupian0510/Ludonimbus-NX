@@ -16,7 +16,10 @@ const int DOWNLOAD_WAIT_SECONDS = 15 * 60;
 
 bool SyncEngine::synced(const std::string& uid) const {
     auto it = cfg_.users.find(uid);
-    return it == cfg_.users.end() || it->second.sync;
+    // The PC decides which users sync: straight to the cloud, only the ones
+    // it told about.
+    if (it == cfg_.users.end()) return !client_->direct();
+    return it->second.sync;
 }
 
 SaveStore& SyncEngine::store(const std::string& uid, bool first) {
@@ -36,6 +39,11 @@ SaveStore& SyncEngine::store_of(const Row& row) {
 
 GameRecord& SyncEngine::record(const Row& row) {
     return cfg_.games[title_hex(row.game.title) + "@" + row.user];
+}
+
+void SyncEngine::synced_to(GameRecord& rec, const std::string& id) {
+    rec.inbox_parent = is_inbox_id(id) ? rec.last_synced_id : "";
+    rec.last_synced_id = id;
 }
 
 bool SyncEngine::several_users() const {
@@ -93,15 +101,68 @@ bool SyncEngine::recheck(std::vector<Row>& rows, std::string& err) {
     return ask(rows, err);
 }
 
+void SyncEngine::resolve_inbox(std::vector<Row>& rows) {
+    bool any = false;
+    for (const auto& g : cfg_.games) any |= is_inbox_id(g.second.last_synced_id) || is_inbox_id(g.second.undo_kept);
+    if (!any) return;
+    std::map<std::string, InboxResult> seen;
+    // Not known now (the cloud or the PC can't be asked): next time.
+    if (!client_->inbox(seen) || seen.empty()) return;
+    bool dirty = false;
+    for (auto& [key, rec] : cfg_.games) {
+        // A refused backup goes back to the one before it, which may be
+        // waiting in the inbox too.
+        for (int depth = 0; depth < 8 && is_inbox_id(rec.last_synced_id); depth++) {
+            auto it = seen.find(inbox_file(rec.last_synced_id));
+            if (it == seen.end()) break;
+            dirty = true;
+            if (it->second.ok && !it->second.id.empty()) {
+                rec.last_synced_id = it->second.id;
+                rec.inbox_parent.clear();
+                break;
+            }
+            rec.last_synced_id = rec.inbox_parent;
+            rec.inbox_parent.clear();
+            // Counts as changed here: backed up again next time.
+            rec.fingerprint.clear();
+            for (auto& r : rows) {
+                if (title_hex(r.game.title) + "@" + r.user != key) continue;
+                r.changed = true;
+                r.note = text::refused(it->second.error.empty() ? "?" : it->second.error);
+            }
+        }
+        if (is_inbox_id(rec.undo_kept)) {
+            auto it = seen.find(inbox_file(rec.undo_kept));
+            if (it != seen.end()) {
+                dirty = true;
+                if (it->second.ok && !it->second.id.empty()) {
+                    rec.undo_kept = it->second.id;
+                } else {
+                    rec.undo_kept.clear();
+                    rec.undo_from.clear();
+                    rec.undo_fingerprint.clear();
+                }
+            }
+        }
+    }
+    if (dirty) config_save(cfg_, config_path_);
+}
+
 bool SyncEngine::ask(std::vector<Row>& rows, std::string& err) {
+    resolve_inbox(rows);
     std::vector<StatusItem> items;
     for (const auto& r : rows) {
-        if (r.readable) items.push_back(StatusItem{r.game.title, r.user, record(r).last_synced_id, r.changed});
+        if (!r.readable) continue;
+        const GameRecord& rec = record(r);
+        // A backup still in the inbox: asked about as of the version before it.
+        std::string last = rec.last_synced_id;
+        if (is_inbox_id(last)) last = is_inbox_id(rec.inbox_parent) ? "" : rec.inbox_parent;
+        items.push_back(StatusItem{r.game.title, r.user, last, r.changed});
     }
     StatusAnswer a;
     fresh_ = true;
-    if (!client_.status(users_, items, version_, a)) {
-        err = client_.error;
+    if (!client_->status(users_, items, version_, a)) {
+        err = client_->error;
         return false;
     }
     fresh_ = a.fresh;
@@ -128,6 +189,12 @@ bool SyncEngine::ask(std::vector<Row>& rows, std::string& err) {
             if (r.game.name.empty()) r.game.name = r.remote.name;
         }
         if (r.game.name.empty()) r.game.name = title_hex(r.game.title);
+        // Its newest backup waits in the inbox for the PC: backed up.
+        if (r.readable && !r.changed && is_inbox_id(record(r).last_synced_id)) {
+            r.remote.status = "synced";
+            r.remote.from = "this";
+            r.remote.in_inbox = true;
+        }
     }
     return true;
 }
@@ -142,21 +209,21 @@ bool SyncEngine::checking(const std::vector<Row>& rows) const {
 bool SyncEngine::backup(Row& row, std::string& err) {
     const std::string& st = row.remote.status;
     if (st == "checking") {
-        err = text::STILL_CHECKING;
+        err = text::STILL_CHECKING();
         return false;
     }
     if (st == "unknown" || st.empty()) {
-        err = !pc_error_.empty() ? text::PC_CANT_REACH + pc_error_ : "unknown status";
+        err = !pc_error_.empty() ? text::PC_CANT_REACH() + pc_error_ : text::UNKNOWN_STATUS();
         return false;
     }
     if (!row.changed && (st == "synced" || st == "cloudNewer")) {
-        row.note = st == "synced" ? text::ALREADY_BACKED_UP : text::NOTHING_NEW;
+        row.note = st == "synced" ? text::ALREADY_BACKED_UP() : text::NOTHING_NEW();
         return true;
     }
     Files files;
     if (!store_of(row).read(row.game.title, files, err)) return false;
     if (files.empty()) {
-        err = "no save files";
+        err = text::NO_SAVE_FILES();
         return false;
     }
     GameRecord& rec = record(row);
@@ -166,25 +233,26 @@ bool SyncEngine::backup(Row& row, std::string& err) {
     how.name = row.game.name;
     how.kind = UploadKind::Fork;
     std::string id;
-    if (!client_.upload(row.game.title, files, how, id)) {
-        err = client_.error;
+    if (!client_->upload(row.game.title, files, how, id)) {
+        err = client_->error;
         return false;
     }
-    rec.last_synced_id = id;
+    synced_to(rec, id);
     rec.fingerprint = save_fingerprint(files);
     config_save(cfg_, config_path_);
     row.changed = false;
     row.remote.status = "synced";
     row.remote.head.id = id;
     row.remote.from = "this";
-    row.remote.pending = true;
-    row.note = client_.forked ? text::BACKED_UP_BESIDE : text::BACKED_UP_NOTE;
+    row.remote.in_inbox = is_inbox_id(id);
+    row.remote.pending = !row.remote.in_inbox;
+    row.note = client_->direct() ? text::BACKED_UP_INBOX() : client_->forked ? text::BACKED_UP_BESIDE() : text::BACKED_UP_NOTE();
     return true;
 }
 
 bool SyncEngine::sources(const Row& row, Sources& out, std::string& err) {
-    if (!client_.sources(row.game.title, row.user, out)) {
-        err = client_.error;
+    if (!client_->sources(row.game.title, row.user, out)) {
+        err = client_->error;
         return false;
     }
     return true;
@@ -192,38 +260,38 @@ bool SyncEngine::sources(const Row& row, Sources& out, std::string& err) {
 
 bool SyncEngine::fetch(const Row& row, const std::string& id, const std::string& line, const std::string& base, Files& out, std::string& err) {
     std::string job;
-    if (!client_.start_download(row.game.title, id, row.user, line, base, job)) {
-        err = client_.error;
+    if (!client_->start_download(row.game.title, id, row.user, line, base, job)) {
+        err = client_->error;
         return false;
     }
     for (;;) {
         std::string state;
         int seconds = 0;
-        if (!client_.job_state(job, state, seconds)) {
-            err = client_.error;
+        if (!client_->job_state(job, state, seconds)) {
+            err = client_->error;
             return false;
         }
         if (state == "done") break;
         if (state == "failed") {
-            err = text::PC_COULDNT_GET + client_.error;
+            err = text::PC_COULDNT_GET() + client_->error;
             return false;
         }
         if (seconds > DOWNLOAD_WAIT_SECONDS) {
-            err = text::TOO_LONG;
+            err = text::TOO_LONG();
             return false;
         }
         if (progress && !progress(text::getting(seconds))) {
-            err = text::STOPPED_WAITING;
+            err = text::STOPPED_WAITING();
             return false;
         }
         std::this_thread::sleep_for(std::chrono::seconds(1));
     }
-    if (!client_.job_file(job, out)) {
-        err = client_.error;
+    if (!client_->job_file(job, out)) {
+        err = client_->error;
         return false;
     }
     if (out.empty()) {
-        err = text::EMPTY_VERSION;
+        err = text::EMPTY_VERSION();
         return false;
     }
     return true;
@@ -237,21 +305,21 @@ bool SyncEngine::take(Row& row, const Sources& list, const Source& item, std::st
     Files mine;
     std::string read_err, kept;
     if (s.read(row.game.title, mine, read_err) && !mine.empty()) {
-        if (progress) progress(text::KEEPING);
+        if (progress) progress(text::KEEPING());
         Upload b;
         b.user = row.user;
         b.parent = rec.last_synced_id;
         b.name = row.game.name;
         b.kind = UploadKind::Backup;
-        if (!client_.upload(row.game.title, mine, b, kept)) {
-            err = text::KEEP_FAILED + client_.error;
+        if (!client_->upload(row.game.title, mine, b, kept)) {
+            err = text::KEEP_FAILED() + client_->error;
             return false;
         }
     }
     bool own = item.line == list.line;
     Files files;
     if (!fetch(row, item.id, own ? "" : item.line, item.convert ? kept : "", files, err)) return false;
-    if (progress) progress(text::WRITING);
+    if (progress) progress(text::WRITING());
     if (!s.write(row.game.title, files, err)) return false;
     // What the saves are now, as the store kept them.
     Files now;
@@ -272,16 +340,16 @@ bool SyncEngine::take(Row& row, const Sources& list, const Source& item, std::st
         f.from = item.id;
         f.from_line = own ? "" : item.line;
         f.how = item.convert ? "convert" : own ? "restore" : "copy";
-        if (!client_.upload(row.game.title, now, f, id)) {
+        if (!client_->upload(row.game.title, now, f, id)) {
             // Written: the saves count as changed here and are backed up later.
-            err = client_.error;
+            err = client_->error;
             config_save(cfg_, config_path_);
             row.changed = true;
             return false;
         }
-        row.remote.pending = true;
+        row.remote.pending = !is_inbox_id(id);
     }
-    rec.last_synced_id = id;
+    synced_to(rec, id);
     rec.fingerprint = fp;
     config_save(cfg_, config_path_);
     row.changed = false;
@@ -303,14 +371,14 @@ bool SyncEngine::can_undo(const Row& row) const {
 
 bool SyncEngine::undo(Row& row, std::string& err) {
     if (!can_undo(row)) {
-        err = text::CANT_UNDO;
+        err = text::CANT_UNDO();
         return false;
     }
     SaveStore& s = store_of(row);
     GameRecord& rec = record(row);
     Files files;
     if (!fetch(row, rec.undo_kept, "", "", files, err)) return false;
-    if (progress) progress(text::WRITING);
+    if (progress) progress(text::WRITING());
     if (!s.write(row.game.title, files, err)) return false;
     Files now;
     std::string read_err;
@@ -327,20 +395,21 @@ bool SyncEngine::undo(Row& row, std::string& err) {
     f.from = kept;
     f.how = "restore";
     std::string id;
-    if (!client_.upload(row.game.title, now, f, id)) {
-        err = client_.error;
+    if (!client_->upload(row.game.title, now, f, id)) {
+        err = client_->error;
         config_save(cfg_, config_path_);
         row.changed = true;
         return false;
     }
-    rec.last_synced_id = id;
+    synced_to(rec, id);
     rec.fingerprint = save_fingerprint(now);
     config_save(cfg_, config_path_);
     row.changed = false;
     row.remote.status = "synced";
     row.remote.head.id = id;
-    row.remote.pending = true;
-    row.note = text::UNDONE;
+    row.remote.in_inbox = is_inbox_id(id);
+    row.remote.pending = !row.remote.in_inbox;
+    row.note = text::UNDONE();
     if (last_title == row.game.title && last_user == row.user) last_replaced.clear();
     return true;
 }

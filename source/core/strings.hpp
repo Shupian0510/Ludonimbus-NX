@@ -1,111 +1,75 @@
-// Every text the app shows, in one place for translating later. English
-// only for now: the console font has no other scripts.
+// The texts the shared core shows (notes after an action, errors). English
+// here; the app looks each one up in the user's language by its key first
+// (resources/i18n/<language>/app.json, under "core").
 #pragma once
 
+#include <initializer_list>
 #include <string>
 
 namespace text {
 
-// Statuses in the list (short: they share a line with the game's name).
-inline const char* const BACKED_UP = "backed up";
-inline const char* const NOT_BACKED_UP = "not backed up";
-inline const char* const SWITCH_NEWER = "Switch newer";
-inline const char* const CLOUD_NEWER = "cloud newer";
-inline const char* const BOTH_CHANGED = "both changed";
-inline const char* const UPLOADING = "uploading...";
-inline const char* const CHECKING = "checking...";
-inline const char* const CANT_CHECK = "can't check";
-inline const char* const CANT_READ = "can't read";
-inline const char* const STATUS_ERROR = "error";
-inline std::string newer_on(const std::string& where) { return "newer: " + where; }
+/// Set by the app: the text for `key` in the user's language, or "" when
+/// there is none (the English one is used).
+inline std::string (*lookup)(const std::string& key) = nullptr;
 
-// The line under the list, for the selected game.
-inline std::string other_switch_newer(const std::string& name) { return name + " (another Switch) has newer progress. X to take it."; }
-inline std::string pc_newer(const std::string& what) { return "The " + what + " version has newer progress. X to take it."; }
-inline const char* const CLOUD_NEWER_LONG = "The cloud has a newer save of this game. X to take it.";
-inline const char* const BOTH_CHANGED_LONG = "Both this Switch and the cloud have new saves. A backs up this one, X takes another.";
+inline std::string tr(const char* key, const char* en) {
+    if (lookup) {
+        std::string s = lookup(key);
+        if (!s.empty()) return s;
+    }
+    return en;
+}
 
-// Keys.
-inline const char* const KEYS = "A back up  X take...  Y back up all  R refresh  - settings  + exit";
-inline const char* const KEY_UNDO = "L undo";
-inline const char* const ALBUM =
-    "Album mode: memory is limited. For big saves, open Ludonimbus by holding R\n  while starting a game.";
+/// `s` with each `{}` replaced by the next argument.
+inline std::string fill(std::string s, std::initializer_list<std::string> args) {
+    for (const auto& a : args) {
+        size_t at = s.find("{}");
+        if (at == std::string::npos) break;
+        s.replace(at, 2, a);
+    }
+    return s;
+}
 
 // Backing up.
-inline const char* const BACKED_UP_NOTE = "Backed up: the PC uploads it to the cloud";
-inline const char* const BACKED_UP_BESIDE = "Backed up. Another device also has new progress: X shows both";
-inline const char* const ALREADY_BACKED_UP = "Already backed up";
-inline const char* const NOTHING_NEW = "Nothing new here to back up; X takes the newer save";
-inline const char* const STILL_CHECKING = "Still checking with the cloud, try again in a moment";
-inline const char* const PC_CANT_REACH = "The PC can't reach the cloud: ";
-inline const char* const PC_CHECKING = "The PC is checking with the cloud / uploading...";
-inline std::string backed_up_all(int done, int failed) {
-    return std::to_string(done) + " backed up" + (failed ? ", " + std::to_string(failed) + " failed (see each game)" : "");
-}
-inline std::string backing_up(const std::string& game) { return "Backing up " + game; }
+inline std::string BACKED_UP_NOTE() { return tr("backed_up", "Backed up: the PC uploads it to the cloud"); }
+inline std::string BACKED_UP_INBOX() { return tr("backed_up_inbox", "Backed up to the cloud: the PC files it into the history when it's on"); }
+inline std::string BACKED_UP_BESIDE() { return tr("backed_up_beside", "Backed up. Another device also has new progress: both are kept"); }
+inline std::string ALREADY_BACKED_UP() { return tr("already_backed_up", "Already backed up"); }
+inline std::string NOTHING_NEW() { return tr("nothing_new", "Nothing new here to back up; the cloud has a newer save"); }
+inline std::string STILL_CHECKING() { return tr("still_checking", "Still checking with the cloud, try again in a moment"); }
+inline std::string PC_CANT_REACH() { return tr("pc_cant_reach", "The PC can't reach the cloud: "); }
+inline std::string UNKNOWN_STATUS() { return tr("unknown_status", "Its status isn't known yet: refresh"); }
+inline std::string NO_SAVE_FILES() { return tr("no_save_files", "This game has no save files"); }
+inline std::string refused(const std::string& why) { return fill(tr("refused", "The PC refused a backup: {}"), {why}); }
 
 // Taking a save.
-inline std::string take_title(const std::string& game) { return game + ": take a save"; }
-inline const char* const TAKE_HINT = "The saves on this Switch are kept in the cloud first.";
-inline const char* const GROUP_THIS = "This Switch";
-inline const char* const GROUP_KEPT = "Kept";
-inline const char* const GROUP_SWITCH = "Other Switches";
-inline const char* const GROUP_PLATFORM = "Other versions";
-inline std::string group_auto(size_t n) { return "Older versions (" + std::to_string(n) + ")..."; }
-inline const char* const NEWEST = "(newest)";
-inline const char* const NEEDS_CONVERSION = "needs conversion";
-inline const char* const NO_SAVES = "The cloud has no saves of this game for this user yet.";
-inline const char* const CONFIRM_OVERWRITE = "Overwrite the saves on this Switch? The current ones are kept in the cloud first.";
-inline std::string converted_by_rule(const std::string& from) { return "The save of " + from + " is converted for the Switch by the game's rule."; }
-inline const char* const CONFIRM_KEYS = "A overwrite   B cancel";
-inline const char* const KEEPING = "Keeping this Switch's saves in the cloud";
-inline const char* const WRITING = "Writing the save";
-inline std::string getting(int seconds) { return "Getting the save from the cloud (" + std::to_string(seconds) + " s)"; }
-inline const char* const STOP_WAITING = "B stop waiting (the PC carries on)";
-inline std::string replaced(const std::string& game, const std::string& from) { return "Replaced " + game + " with " + from + "'s save"; }
-inline const char* const NOT_TAKEN = "Not taken";
-inline const char* const KEEP_FAILED = "couldn't keep a copy first, nothing was changed: ";
-inline const char* const STOPPED_WAITING = "Stopped waiting; try again to take it";
-inline const char* const TOO_LONG = "the cloud took too long; try again later";
-inline const char* const PC_COULDNT_GET = "the PC couldn't get it from the cloud: ";
-inline const char* const EMPTY_VERSION = "this version has no saves for this game";
+inline std::string KEEPING() { return tr("keeping", "Keeping this Switch's saves in the cloud"); }
+inline std::string WRITING() { return tr("writing", "Writing the save"); }
+inline std::string getting(int seconds) { return fill(tr("getting", "Getting the save from the cloud ({} s)"), {std::to_string(seconds)}); }
+inline std::string replaced(const std::string& game, const std::string& from) {
+    return fill(tr("replaced", "Replaced {} with {}'s save"), {game, from});
+}
+inline std::string KEEP_FAILED() { return tr("keep_failed", "Couldn't keep a copy first, nothing was changed: "); }
+inline std::string STOPPED_WAITING() { return tr("stopped_waiting", "Stopped waiting; try again to take it"); }
+inline std::string TOO_LONG() { return tr("too_long", "The cloud took too long; try again later"); }
+inline std::string PC_COULDNT_GET() { return tr("pc_couldnt_get", "The PC couldn't get it from the cloud: "); }
+inline std::string EMPTY_VERSION() { return tr("empty_version", "This version has no saves for this game"); }
+inline std::string ONLY_WITH_PC() { return tr("only_with_pc", "This version can only be taken while the PC is on"); }
 
 // Undoing.
-inline const char* const UNDONE = "Undone: the saves from before are back";
-inline const char* const CANT_UNDO = "Can't undo: the saves changed since";
-inline const char* const UNDOING = "Putting the saves from before back";
+inline std::string UNDONE() { return tr("undone", "Undone: the saves from before are back"); }
+inline std::string CANT_UNDO() { return tr("cant_undo", "Can't undo: the saves changed since"); }
 
-// Pairing and settings.
-inline const char* const LOOKING = "Looking for Ludonimbus on your network";
-inline const char* const PAIR_TITLE = "Pair with a PC";
-inline const char* const PAIR_HINT = "On the PC: Ludonimbus > Settings > Switch > turn on, then 'Pair a new Switch'.";
-inline const char* const ENTER_ADDRESS = "Enter the PC's address...";
-inline const char* const ADDRESS_GUIDE = "The address Ludonimbus shows on the PC, e.g. 192.168.1.20";
-inline const char* const CODE_GUIDE = "The 6-digit pairing code shown on the PC";
-inline const char* const CANT_REACH = "Can't reach the PC";
-inline const char* const VERSIONS_DIFFER = "Versions don't match";
-inline const char* const PC_TOO_OLD = "Ludonimbus on the PC is too old for this app: update it.";
-inline const char* const APP_TOO_OLD = "This app is too old for Ludonimbus on the PC: update it.";
-inline const char* const CERT_MISMATCH = "Certificate mismatch";
-inline const char* const CERT_MISMATCH_TEXT = "The PC answered with another certificate than it announced. Not paired.";
-inline const char* const CHECK_FINGERPRINT =
-    "Check that these 16 characters match the certificate fingerprint\n  Ludonimbus shows on the PC (Settings > Switch).";
-inline const char* const NOT_PAIRING = "The PC isn't pairing: press 'Pair a new Switch' there first.";
-inline const char* const PAIR_KEYS = "A they match, enter the pairing code   B cancel";
-inline const char* const PAIRING = "Pairing";
-inline const char* const NOT_PAIRED = "Not paired";
-inline const char* const PAIRED = "Paired";
-inline std::string paired_with(const std::string& pc) {
-    return "This Switch now backs up through " + pc + ". Its name and which users sync are set on the PC (Settings > Switch).";
+// Reaching the cloud directly.
+inline std::string cloud_status(int status) { return fill(tr("cloud_status", "The cloud answered {}"), {std::to_string(status)}); }
+inline std::string CLOUD_LOGIN() { return tr("cloud_login", "The cloud refused the sign-in: change it on the PC, then connect the Switch to the PC once"); }
+inline std::string CLOUD_DENIED() { return tr("cloud_denied", "The cloud refused: the account can't read or write this folder"); }
+inline std::string CLOUD_BUSY() { return tr("cloud_busy", "The cloud is busy; try again in a moment"); }
+inline std::string CLOUD_FULL() { return tr("cloud_full", "The cloud is full"); }
+inline std::string CLOUD_CLOCK() { return tr("cloud_clock", "The cloud refused the Switch's time: set the clock (System Settings > System > Date and Time)"); }
+inline std::string GOOGLE_REVOKED() {
+    return tr("google_revoked", "The Google sign-in made for this Switch was revoked: turn direct access on again on the PC");
 }
-inline std::string connecting(const std::string& host) { return "Connecting to " + host; }
-inline const char* const READING = "Reading saves and asking the PC";
-inline const char* const NO_SAVES_HERE = "No saves found for the users the PC syncs.";
-inline const char* const SETTINGS = "Settings";
-inline const char* const PAIR_ANOTHER = "Pair with another PC";
-inline const char* const BACK = "Back";
-inline std::string settings_hint(const std::string& id) { return "Name and users are set on the PC (Settings > Switch). Device id: " + id; }
-inline const char* const PRESS_A = "Press A to continue.";
-inline const char* const SELECT_KEYS = "A select   B back";
+inline std::string NO_ANSWER() { return tr("no_answer", "No answer: "); }
 
 }  // namespace text

@@ -1,6 +1,8 @@
 // The Switch's own save data, through libnx: one user's account saves and
 // the games' device saves, read and written with the normal file functions
-// on a mounted save, committed at the end.
+// on a mounted save, committed at the end. A game that has no save of this
+// user yet gets one, as the game would make it; a save too small for what
+// is written is made bigger first.
 #pragma once
 
 #include "core/store.hpp"

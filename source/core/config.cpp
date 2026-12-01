@@ -47,6 +47,7 @@ Config config_load(const std::string& path) {
         json_object_foreach(json_object_get(j, "games"), key, v) {
             GameRecord g;
             g.last_synced_id = str(v, "lastSyncedId");
+            g.inbox_parent = str(v, "inboxParent");
             g.fingerprint = str(v, "fingerprint");
             g.undo_kept = str(v, "undoKept");
             g.undo_from = str(v, "undoFrom");
@@ -88,6 +89,7 @@ bool config_save(const Config& c, const std::string& path) {
     for (const auto& [key, g] : c.games) {
         json_t* v = json_object();
         json_object_set_new(v, "lastSyncedId", json_string(g.last_synced_id.c_str()));
+        if (!g.inbox_parent.empty()) json_object_set_new(v, "inboxParent", json_string(g.inbox_parent.c_str()));
         json_object_set_new(v, "fingerprint", json_string(g.fingerprint.c_str()));
         if (!g.undo_kept.empty()) {
             json_object_set_new(v, "undoKept", json_string(g.undo_kept.c_str()));

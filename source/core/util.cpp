@@ -2,7 +2,12 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <ctime>
+#include <mbedtls/base64.h>
+#include <mbedtls/md.h>
 #include <mbedtls/sha256.h>
+#include <mutex>
+#include <sys/time.h>
 #include <zlib.h>
 
 #ifdef __SWITCH__
@@ -22,10 +27,91 @@ std::string hex(const uint8_t* p, size_t n) {
     return out;
 }
 
+void sha256(const uint8_t* p, size_t n, uint8_t out[32]) {
+    mbedtls_sha256_ret(p, n, out, 0);
+}
+
 std::string sha256_hex(const uint8_t* p, size_t n) {
     unsigned char out[32];
     mbedtls_sha256_ret(p, n, out, 0);
     return hex(out, sizeof out);
+}
+
+void hmac_sha256(const uint8_t* key, size_t key_len, const uint8_t* data, size_t len, uint8_t out[32]) {
+    mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, key_len, data, len, out);
+}
+
+std::string base64(const uint8_t* p, size_t n) {
+    size_t need = 0;
+    mbedtls_base64_encode(nullptr, 0, &need, p, n);
+    std::string out(need, '\0');
+    size_t written = 0;
+    mbedtls_base64_encode((unsigned char*)&out[0], need, &written, p, n);
+    out.resize(written);
+    return out;
+}
+
+int64_t now_ms() {
+    timeval tv;
+    gettimeofday(&tv, nullptr);
+    int64_t ms = (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+#ifdef __SWITCH__
+    // The clock may only count seconds: add the milliseconds since that
+    // second began from the system tick.
+    static int64_t base_s = 0;
+    static uint64_t base_tick = 0;
+    if (tv.tv_usec == 0) {
+        uint64_t tick = armGetSystemTick();
+        if (base_s != tv.tv_sec) {
+            base_s = tv.tv_sec;
+            base_tick = tick;
+        }
+        int64_t extra = (int64_t)(armTicksToNs(tick - base_tick) / 1000000ULL);
+        ms = (int64_t)tv.tv_sec * 1000 + (extra < 1000 ? extra : 999);
+    }
+#endif
+    return ms;
+}
+
+std::string ulid() {
+    static const char* crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    static std::mutex lock;
+    static uint8_t last[16] = {0};
+    std::lock_guard<std::mutex> guard(lock);
+    uint8_t b[16];
+    uint64_t ms = (uint64_t)now_ms();
+    for (int i = 0; i < 6; i++) b[i] = (uint8_t)(ms >> (8 * (5 - i)));
+    random_bytes(b + 6, 10);
+    // Not after the last one (the same millisecond, or the clock went
+    // back): the last one plus one.
+    if (std::lexicographical_compare(b, b + 16, last, last + 16) || std::equal(b, b + 16, last)) {
+        std::copy(last, last + 16, b);
+        for (int i = 15; i >= 0 && ++b[i] == 0; i--) {
+        }
+    }
+    std::copy(b, b + 16, last);
+    // 128 bits as 26 base-32 digits, the first one carrying 3 bits.
+    std::string out(26, '0');
+    for (int i = 25; i >= 0; i--) {
+        int bit = (25 - i) * 5;  // from the low end
+        unsigned v = 0;
+        for (int k = 0; k < 5; k++) {
+            int pos = bit + k;
+            if (pos >= 128) break;
+            if (b[15 - pos / 8] & (1 << (pos % 8))) v |= 1u << k;
+        }
+        out[i] = crockford[v];
+    }
+    return out;
+}
+
+std::string amz_date(int64_t ms) {
+    time_t t = (time_t)(ms / 1000);
+    struct tm tm;
+    gmtime_r(&t, &tm);
+    char buf[20];
+    strftime(buf, sizeof buf, "%Y%m%dT%H%M%SZ", &tm);
+    return buf;
 }
 
 uint32_t crc32_of(const uint8_t* p, size_t n) {
@@ -96,6 +182,20 @@ std::string url_encode(const std::string& s) {
     char buf[4];
     for (unsigned char c : s) {
         if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out += (char)c;
+        } else {
+            snprintf(buf, sizeof buf, "%%%02X", c);
+            out += buf;
+        }
+    }
+    return out;
+}
+
+std::string uri_encode(const std::string& s, bool keep_slash) {
+    std::string out;
+    char buf[4];
+    for (unsigned char c : s) {
+        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || (keep_slash && c == '/')) {
             out += (char)c;
         } else {
             snprintf(buf, sizeof buf, "%%%02X", c);

@@ -23,9 +23,11 @@ struct HttpResponse {
 /// One HTTPS request. `pin`: the expected certificate fingerprint; empty
 /// accepts any certificate (pairing: the caller shows `fingerprint` to the
 /// user and keeps it). `token`: sent as `Authorization: Bearer`.
+/// `connect_ms`: how long to wait for the PC to take the connection (a PC
+/// that is off never answers).
 HttpResponse https_request(const std::string& host, int port, const std::string& method, const std::string& path,
                            const std::string& pin, const std::string& token, const Bytes& body,
-                           const char* content_type = "application/json");
+                           const char* content_type = "application/json", int connect_ms = 10000);
 
 struct FoundPc {
     std::string host;

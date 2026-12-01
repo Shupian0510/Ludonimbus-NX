@@ -6,8 +6,11 @@
 #include <string>
 
 struct GameRecord {
-    /// The version this game last synced to (uploaded or taken).
+    /// The version this game last synced to (uploaded or taken):
+    /// `inbox:<ULID>` for a backup in the inbox the PC hasn't taken in yet.
     std::string last_synced_id;
+    /// The version before such a backup, put back if the PC refuses it.
+    std::string inbox_parent;
     /// `save_fingerprint` of the saves right after that sync.
     std::string fingerprint;
     /// The last time a save was taken onto this Switch: the copy of the
