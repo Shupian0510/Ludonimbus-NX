@@ -13,7 +13,7 @@ std::vector<LocalGame> FolderStore::games() {
         if (!e.is_directory() || !parse_title(e.path().filename().string(), g.title)) continue;
         g.account = fs::is_directory(e.path() / "nxsave");
         g.device = fs::is_directory(e.path() / "nxdevice");
-        if (g.account || g.device) out.push_back(g);
+        if (g.account || (g.device && device_only_)) out.push_back(g);
     }
     return out;
 }

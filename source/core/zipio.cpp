@@ -29,7 +29,7 @@ const uint16_t FLAG_UTF8 = 0x0800;
 
 }  // namespace
 
-Bytes zip_write(const Files& files) {
+Bytes zip_write(const Files& files, const std::string& comment) {
     Bytes out, central;
     for (const auto& f : files) {
         uint32_t crc = crc32_of(f.second.data(), f.second.size());
@@ -77,8 +77,23 @@ Bytes zip_write(const Files& files) {
     put16(out, (uint16_t)files.size());
     put32(out, (uint32_t)central.size());
     put32(out, cd_offset);
-    put16(out, 0);
+    size_t clen = comment.size() < 65535 ? comment.size() : 65535;
+    put16(out, (uint16_t)clen);
+    out.insert(out.end(), comment.begin(), comment.begin() + clen);
     return out;
+}
+
+std::string zip_comment(const uint8_t* data, size_t size) {
+    if (size < 22) return "";
+    size_t stop = size > 22 + 65535 ? size - 22 - 65535 : 0;
+    for (size_t i = size - 22 + 1; i-- > stop;) {
+        if (get32(data + i) == 0x06054b50) {
+            size_t len = get16(data + i + 20);
+            if (i + 22 + len > size) return "";
+            return std::string((const char*)data + i + 22, len);
+        }
+    }
+    return "";
 }
 
 static bool inflate_raw(const uint8_t* in, size_t in_size, Bytes& out, size_t expected) {

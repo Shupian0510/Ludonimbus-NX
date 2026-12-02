@@ -23,9 +23,11 @@ struct HttpResponse {
 /// One HTTPS request. `pin`: the expected certificate fingerprint; empty
 /// accepts any certificate (pairing: the caller shows `fingerprint` to the
 /// user and keeps it). `token`: sent as `Authorization: Bearer`.
+/// `connect_ms`: how long to wait for the PC to take the connection (a PC
+/// that is off never answers).
 HttpResponse https_request(const std::string& host, int port, const std::string& method, const std::string& path,
                            const std::string& pin, const std::string& token, const Bytes& body,
-                           const char* content_type = "application/json");
+                           const char* content_type = "application/json", int connect_ms = 10000);
 
 struct FoundPc {
     std::string host;
@@ -34,6 +36,11 @@ struct FoundPc {
     std::string fingerprint;
 };
 
-/// Ask the local network for PCs running Ludonimbus (UDP broadcast on
-/// 47717, or to `target` only), collecting answers for `timeout_ms`.
+/// Ask the local network for PCs running Ludonimbus (UDP on 47717): the
+/// question goes to every address in `targets` (broadcast addresses, a PC
+/// known before) three times over the first second, since Wi-Fi drops
+/// broadcasts without sending them again; answers are collected for
+/// `timeout_ms`, one per PC.
+std::vector<FoundPc> discover(int timeout_ms, const std::vector<std::string>& targets);
+/// The same, to the whole network (255.255.255.255) or to `target` only.
 std::vector<FoundPc> discover(int timeout_ms, const std::string& target = "");

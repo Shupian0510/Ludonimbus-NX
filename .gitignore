@@ -1,6 +1,8 @@
 build/
+build-*/
 *.elf
 *.nro
 *.nacp
 *.map
 tests/host/host_test
+tests/host/unit_test

@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <jansson.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/error.h>
@@ -41,7 +42,7 @@ int bio_recv(void* ctx, unsigned char* buf, size_t len) {
     return (int)n;
 }
 
-int connect_to(const std::string& host, int port, std::string& err) {
+int connect_to(const std::string& host, int port, int connect_ms, std::string& err) {
     addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
@@ -57,14 +58,37 @@ int connect_to(const std::string& host, int port, std::string& err) {
         err = "no socket";
         return -1;
     }
-    timeval tv{20, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    if (connect(fd, res->ai_addr, res->ai_addrlen) != 0) {
+    // Connect without blocking, waiting only `connect_ms` for the PC: one
+    // that is off or gone never answers.
+    int flags = fcntl(fd, F_GETFL, 0);
+    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    int r = connect(fd, res->ai_addr, res->ai_addrlen);
+    if (r != 0 && errno == EINPROGRESS) {
+        pollfd p{fd, POLLOUT, 0};
+        r = poll(&p, 1, connect_ms);
+        if (r > 0) {
+            int so_error = 0;
+            socklen_t len = sizeof so_error;
+            getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len);
+            r = so_error == 0 ? 0 : -1;
+            errno = so_error;
+        } else {
+            if (r == 0) errno = ETIMEDOUT;
+            r = -1;
+        }
+    }
+    if (r != 0) {
         err = "can't connect to " + host + ":" + port_s + " (" + strerror(errno) + ")";
         close(fd);
-        fd = -1;
+        freeaddrinfo(res);
+        return -1;
     }
+    fcntl(fd, F_SETFL, flags);
+    // The PC answers at once, except for an upload: it checks the cloud's
+    // newest version first (a few seconds on a slow cloud).
+    timeval tv{60, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     freeaddrinfo(res);
     return fd;
 }
@@ -112,9 +136,9 @@ bool parse_response(const Bytes& raw, HttpResponse& out) {
 }  // namespace
 
 HttpResponse https_request(const std::string& host, int port, const std::string& method, const std::string& path,
-                           const std::string& pin, const std::string& token, const Bytes& body, const char* content_type) {
+                           const std::string& pin, const std::string& token, const Bytes& body, const char* content_type, int connect_ms) {
     HttpResponse out;
-    int fd = connect_to(host, port, out.error);
+    int fd = connect_to(host, port, connect_ms, out.error);
     if (fd < 0) return out;
 
     mbedtls_ssl_context ssl;
@@ -195,16 +219,28 @@ HttpResponse https_request(const std::string& host, int port, const std::string&
 }
 
 std::vector<FoundPc> discover(int timeout_ms, const std::string& target) {
+    return discover(timeout_ms, std::vector<std::string>{target.empty() ? std::string("255.255.255.255") : target});
+}
+
+std::vector<FoundPc> discover(int timeout_ms, const std::vector<std::string>& targets) {
     std::vector<FoundPc> out;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) return out;
     int yes = 1;
     setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, sizeof yes);
-    sockaddr_in to{};
-    to.sin_family = AF_INET;
-    to.sin_port = htons(DISCOVERY_PORT);
-    to.sin_addr.s_addr = target.empty() ? htonl(INADDR_BROADCAST) : inet_addr(target.c_str());
-    sendto(fd, DISCOVER, strlen(DISCOVER), 0, (sockaddr*)&to, sizeof to);
+    std::vector<sockaddr_in> to;
+    for (const auto& t : targets) {
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(DISCOVERY_PORT);
+        if (t.empty() || inet_pton(AF_INET, t.c_str(), &a.sin_addr) != 1) continue;
+        bool twice = false;
+        for (const auto& o : to) twice |= o.sin_addr.s_addr == a.sin_addr.s_addr;
+        if (!twice) to.push_back(a);
+    }
+    // Asked again at these times (ms): a broadcast lost on Wi-Fi is never sent again.
+    const long ASK_AT[] = {0, 350, 700};
+    size_t asked = 0;
 
     timeval start;
     gettimeofday(&start, nullptr);
@@ -212,10 +248,18 @@ std::vector<FoundPc> discover(int timeout_ms, const std::string& target) {
     for (;;) {
         timeval now;
         gettimeofday(&now, nullptr);
-        long left = timeout_ms - ((now.tv_sec - start.tv_sec) * 1000 + (now.tv_usec - start.tv_usec) / 1000);
+        long gone = (now.tv_sec - start.tv_sec) * 1000 + (now.tv_usec - start.tv_usec) / 1000;
+        while (asked < sizeof ASK_AT / sizeof ASK_AT[0] && gone >= ASK_AT[asked]) {
+            for (const auto& a : to) sendto(fd, DISCOVER, strlen(DISCOVER), 0, (const sockaddr*)&a, sizeof a);
+            asked++;
+        }
+        long left = timeout_ms - gone;
         if (left <= 0) break;
+        long wait = asked < sizeof ASK_AT / sizeof ASK_AT[0] ? std::min(left, ASK_AT[asked] - gone) : left;
         pollfd p{fd, POLLIN, 0};
-        if (poll(&p, 1, (int)left) <= 0) break;
+        int ready = poll(&p, 1, (int)std::max(wait, 1L));
+        if (ready < 0) break;
+        if (ready == 0) continue;
         sockaddr_in from{};
         socklen_t flen = sizeof from;
         ssize_t n = recvfrom(fd, buf, sizeof buf - 1, 0, (sockaddr*)&from, &flen);
@@ -233,8 +277,9 @@ std::vector<FoundPc> discover(int timeout_ms, const std::string& target) {
             const char* fp = json_string_value(json_object_get(j, "fingerprint"));
             pc.name = name ? name : pc.host;
             pc.fingerprint = fp ? fp : "";
+            // One PC answers each question, and may answer from more than one address.
             bool seen = false;
-            for (const auto& o : out) seen |= o.host == pc.host;
+            for (const auto& o : out) seen |= o.host == pc.host || (!pc.fingerprint.empty() && o.fingerprint == pc.fingerprint);
             if (!seen) out.push_back(pc);
         }
         json_decref(j);
