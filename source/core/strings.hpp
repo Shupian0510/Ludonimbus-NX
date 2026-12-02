@@ -69,7 +69,7 @@ inline std::string CLOUD_BUSY() { return tr("cloud_busy", "The cloud is busy; tr
 inline std::string CLOUD_FULL() { return tr("cloud_full", "The cloud is full"); }
 inline std::string CLOUD_CLOCK() { return tr("cloud_clock", "The cloud refused the Switch's time: set the clock (System Settings > System > Date and Time)"); }
 inline std::string GOOGLE_REVOKED() {
-    return tr("google_revoked", "The Google sign-in made for this Switch was revoked: turn direct access on again on the PC");
+    return tr("google_revoked", "The Google sign-in made for this Switch was revoked: turn direct access off and on again on the PC");
 }
 inline std::string NO_ANSWER() { return tr("no_answer", "No answer: "); }
 
