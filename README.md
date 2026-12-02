@@ -1,68 +1,106 @@
 # Ludonimbus for Switch
 
-Homebrew for Switch consoles running Atmosphère: backs up your Switch saves to your own cloud through [Ludonimbus](https://github.com/Shupian0510/Ludonimbus) on your PC, and takes them back when you choose. With the PC off, it can back up straight to the cloud too. Several Switches share saves per player, and you can take the save of the same game from Ryujinx or Eden on a PC (or, for games with a cross-platform rule such as Stardew Valley, from the PC version).
+English | [简体中文](README.zh-CN.md)
 
-It looks and works like the Switch's own menus, in the system's language (English and Chinese for now).
+Homebrew for Switch consoles running Atmosphère. It backs up your Switch saves to your own cloud through [Ludonimbus](https://github.com/Shupian0510/Ludonimbus) on your PC, and puts a save back when you choose one.
 
-> Preview. Back up your saves before trying it, and use it on emuMMC.
+- **Every save in one place**: each Switch user's saves get their own history in your cloud, next to the same game's saves from your other Switches and your PC.
+- **Take a save from anywhere**: another Switch, Ryujinx or Eden on a PC, a PC recompilation of the game, or the PC version of games with a conversion rule (such as Stardew Valley), converted for the Switch.
+- **With or without the PC**: through Ludonimbus on the PC on your network, or straight to the cloud while the PC is off.
+- **Feels like the Switch**: the screens look and work like the Switch's own menus, in the system's language (English and Simplified Chinese).
 
-## Setup
+> Back up your saves with a tool such as JKSV before you first use it, and prefer emuMMC.
 
-1. **On the PC**: Ludonimbus 1.0 or later → Settings → Switch → turn on **Allow Switch connections**. When Windows asks whether Ludonimbus may use the network, choose **Private networks**.
-2. **On the Switch**: copy `ludonimbus.nro` to `sdmc:/switch/` and open it from the homebrew menu.
-3. Pick the PC from the list (or enter its address, shown on the PC under Settings → Switch, if your router doesn't pass broadcasts on), check that the 16-character certificate fingerprint matches the one in the PC's Switch settings, press **Pair a new Switch** on the PC and type its 6-digit code.
+## What you need
 
-Everything else is set on the PC (Settings → Switch): the Switch's name, which of its users are backed up, whether a user shares saves with users of the same name on your other Switches, and whether the Switch may reach the cloud itself. The Switch itself only chooses how it syncs (Settings → **Sync through**): *Automatic* (the PC while it's on, the cloud directly while it's off), *Only the PC*, or *Only the cloud, directly*.
+- A Switch running Atmosphère, with the homebrew menu.
+- [Ludonimbus](https://github.com/Shupian0510/Ludonimbus) 1.0 or later on a Windows or Linux PC, with a cloud connected. To pair, the Switch and the PC must be on the same network.
+- To back up while the PC is off: WebDAV (Nutstore too), S3 or Google Drive as Ludonimbus's cloud. Quark, Baidu Netdisk and a folder on the PC work only through the PC.
 
-## Use
+## Install
 
-The sidebar has a tab per user whose saves are backed up, then Settings and About. Each game shows its status: *Backed up*, *New saves on this Switch*, *Newer: Bedroom* (another Switch has newer progress), *Newer: Steam* (another version of the game does), *Both changed*, *Not backed up*.
+1. Download `ludonimbus.nro` from [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases) (before the first release: the `ludonimbus-nro` artifact of the latest build under Actions).
+2. Copy it to `sdmc:/switch/` on the SD card.
+3. Open it from the homebrew menu. Open the homebrew menu by holding R while starting a game, not from the Album: from the Album, homebrew has little memory, and games with big saves may not fit.
+
+## Pair it with your PC
+
+1. On the PC, in Ludonimbus: **Settings → Big screen & Switch**, turn on **Allow Switch connections**. If Windows asks whether Ludonimbus may use the network, choose **Private networks**.
+2. Open Ludonimbus on the Switch. It looks for the PC on your network: pick it from the list. If it isn't listed (some routers don't pass broadcasts on), choose **Enter the PC's address…** and type the address shown on the PC under **This PC's address**.
+3. Check that the certificate fingerprint on the Switch matches the one on the PC, and choose **They match**.
+4. On the PC, click **Pair a new Switch** and type the 6-digit code on the Switch. The code works for 5 minutes.
+
+Everything about this Switch is set on the PC, under **Settings → Big screen & Switch**: its name, which of its users are backed up, whether a user shares saves with users of the same name on your other Switches, whether it may reach the cloud directly, and removing it.
+
+## Use it
+
+There is a tab for each user whose saves are backed up, then **Settings** and **About**. Each game shows its icon and how it stands:
+
+| Status | What it means |
+|---|---|
+| Backed up | The cloud has these saves |
+| New saves on this Switch | Played since the last backup: back it up |
+| Not backed up | The cloud has no saves of this game for this user yet |
+| Newer: *Bedroom* | Another Switch (or another version of the game, such as *Steam* or *Ryujinx*) has newer progress |
+| Newer save in the cloud | The cloud has a newer save of this game |
+| Both changed | This Switch and the cloud both have new saves |
+| Uploading… | The PC has the backup and is sending it to the cloud |
+| Backed up (waiting for the PC) | In the cloud; the PC files it into the history when it runs |
+| Checking… | The PC is checking the game with the cloud; the Switch asks again by itself |
 
 | Button | |
 |---|---|
 | A | Open a game |
-| Y | Back up every game with new saves |
+| Y | Back up all: every game with new saves |
 | X | Refresh |
 | B | Back |
 | + | Exit |
 
 On a game's page:
 
-- **Back up** puts its saves in the cloud. It never overwrites anything: when another Switch saved meanwhile, both versions stay. While the PC is still checking the game with the cloud, it waits for the answer first.
-- **Take a save…** lists what you can take: this Switch's newest, the kept ones, your other Switches', the PC's and other versions. The saves that are on the Switch are kept in the cloud first.
-- **Undo the last take** puts back what was there, while you haven't played since.
+- **Back up** puts the saves on this Switch into the cloud. It never overwrites anything: if another Switch saved meanwhile, both versions are kept. If the PC is still checking the game, it waits for that first.
+- **Take a save…** lists what you can take, grouped: **This Switch**, **Kept** (saves kept aside, such as the copy made before a take), **Other Switches**, **Other versions** (Ryujinx, Eden, a recompilation, the PC version, marked *(converted)* when the game's rule converts it) and **Older versions**. Pick one and choose **Overwrite**. The saves on this Switch are kept in the cloud before anything is written.
+- **Undo the last take** puts back what was here before the last take, while you haven't played since.
 
-A game that has no save on this Switch yet gets one when you take a save, as the game would make it; a save too small for what is written is made bigger first.
+A game you have never played with this user gets its save made when you take one, as the game would make it. Taking a save writes it in steps the game's save can hold, so even games with a small save journal (such as Breath of the Wild) take saves of any size the game allows.
 
-### Without the PC
+## Sync through
 
-Turn on **Direct cloud access** for this Switch on the PC (Settings → Switch) and connect the Switch through the PC once. From then on, when the PC doesn't answer (or always, with **Sync through → Only the cloud, directly** on the Switch), the Switch:
+**Settings → Sync through** chooses how this Switch syncs:
 
-- backs up straight to the cloud (into its inbox there); the PC files those backups into the history the next time it runs, and the game shows *Backed up (waiting for the PC)* until then;
-- can take the newest save of each game, which the PC keeps ready for it.
+- **Automatic**: through the PC while it is on, straight to the cloud while it is off.
+- **Only the PC**: always through the PC; with the PC off, nothing syncs.
+- **Only the cloud, directly**: never asks the PC.
 
-Older versions, and saves of the PC's or other platforms' versions, are taken while the PC is on. Works with WebDAV (Nutstore too), S3 and Google Drive (a sign-in made for this Switch alone, which the PC can revoke). Quark, Baidu Netdisk and a folder on the PC are only reached through the PC. The sign-in is kept on the SD card, sealed with a key only this console has.
+**Settings → Now** says how it syncs at the moment: through which PC, straight to which cloud, or why it can't.
 
-Opened from the Album, homebrew has little memory; for games with big saves, hold R while starting a game and open the homebrew menu from there.
+## Without the PC
 
-## Build
+1. On the PC, under **Settings → Big screen & Switch**, turn on **Reach the cloud directly** for this Switch (with Google Drive, a browser opens to sign in once for this Switch alone).
+2. Connect the Switch through the PC once (or choose **Connect again** in its Settings). **Direct cloud access** then shows **On**.
 
-[devkitPro](https://devkitpro.org/) with `switch-dev`, `switch-cmake`, `switch-mbedtls`, `switch-curl`, `switch-jansson`, `switch-zlib`, `switch-glfw` and `switch-mesa` (all in the `devkitpro/devkita64` Docker image), and the borealis submodule:
+From then on, while the PC is off (or always, with **Only the cloud, directly**):
 
-```bash
-git submodule update --init library/borealis
-cmake -B build -DPLATFORM_SWITCH=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target ludonimbus.nro
-```
+- **Back up** puts the saves into this Switch's inbox in the cloud, shown as *Backed up (waiting for the PC)*. While Ludonimbus runs on the PC, it files them into the history every few minutes (or when you click **Take in now**); when the Switch is back on your network, the PC takes them in at once.
+- **Take a save…** offers this user's newest save, and the newest save of each other version of the game (Ryujinx, Eden, a recompilation, the PC version), which the PC readied for this Switch beforehand, converted where needed. Older versions are taken while the PC is on.
 
-`tests/host/` builds the shared code (network, zip, protocol, sync, clouds) for Linux (`make`, with `libmbedtls-dev`, `libjansson-dev`, `zlib1g-dev`):
+The cloud's sign-in is kept on the SD card, sealed with a key only this console has. The Google Drive sign-in is made for this Switch alone, and the PC revokes it when you turn direct access off or remove the Switch; a WebDAV password or S3 key can only be changed on the cloud's side.
 
-- `./unit_test <work dir>` needs nothing else: S3 signatures against AWS's examples, the three clouds against a stand-in for HTTP, the inbox and outbox of a Switch without its PC.
-- `./host_test <pc address> <pairing code> <work dir>` plays two Switches against a running PC (with `NX_CODE_FILE` and `NX_CTL` from the PC side; see `tests/host/main.cpp`).
+## When something goes wrong
 
-The screens can be looked at on a Linux computer with made-up data: `cmake -B build-preview -DPLATFORM_DESKTOP=ON -DUSE_SDL2=ON -DUSE_SYSTEM_SDL2=ON`, then build `ludonimbus_preview` and run it from `build-preview` (see `source/preview/app_preview.cpp`).
+- **No PC found**: check that Ludonimbus is open on the PC with **Allow Switch connections** on, and that both are on the same network. Then use **Enter the PC's address…**.
+- **The PC doesn't know this Switch any more**: it was removed on the PC. Choose **Settings → Pair again…**.
+- **Couldn't open this game's save (is the game running?)**: close the game first.
+- **The save has no room for …**: the save you are taking is bigger than this game's save on the Switch can become.
+- **This Switch can't reach the cloud by itself yet**: turn on **Reach the cloud directly** on the PC, then connect through the PC once.
+- Something else: in Ludonimbus on the PC, **Report a problem** sends the PC's logs; say on which screen of the Switch it happened and what you did.
 
-How the Switch, the PC and the cloud talk: [docs/nx-protocol.md](https://github.com/Shupian0510/Ludonimbus/blob/main/docs/nx-protocol.md) in the main repository.
+The app keeps its settings in `sdmc:/switch/ludonimbus/`.
+
+## More
+
+- [Ludonimbus](https://github.com/Shupian0510/Ludonimbus) and its [Switch page](https://shupian0510.github.io/Ludonimbus/en/platforms/switch).
+- Building the app and running its tests: [docs/development.md](docs/development.md).
 
 ## Licence
 
