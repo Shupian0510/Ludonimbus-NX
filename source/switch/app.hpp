@@ -134,9 +134,13 @@ private:
     void run(std::function<void()> work, std::function<void()> done);
     void make_engine();
     bool connect_now();
+    /// Ask the PC whether it still knows this Switch, and how the Switch may
+    /// reach the cloud. False: no answer (within `connect_ms`), or unpaired.
+    bool ask_pc(int connect_ms);
     bool use_pc();
     bool use_cloud();
-    /// The cloud, for a Switch set to use only it.
+    /// The cloud, for a Switch set to use only it. The PC, if it answers, is
+    /// asked first whether the Switch still may.
     bool use_cloud_only();
     /// The PC forgot this Switch (401): offline until paired again.
     void mark_unpaired();
