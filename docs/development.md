@@ -59,3 +59,7 @@ For Chinese, put a Chinese font at `resources/font/font.ttf` next to the preview
 ## Pull requests
 
 Into `dev`; `main` is what is released. CI (`build`) builds the .nro and runs the unit tests. Keep both languages' texts and both READMEs in step.
+
+## Releases
+
+A release is a tag `vX.Y.Z` on `main` (the version is set in `CMakeLists.txt`) with the `ludonimbus.nro` CI built from that commit attached, its SHA-256 and notes in Chinese and English.

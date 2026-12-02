@@ -19,7 +19,7 @@
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases) 下载 `ludonimbus.nro`（第一个正式版发布前：Actions 里最新一次构建的 `ludonimbus-nro` 产物）。
+1. 从 [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) 下载最新版本的 `ludonimbus.nro`。
 2. 复制到 SD 卡的 `sdmc:/switch/` 里。
 3. 从自制软件菜单打开。请按住 R 启动任意游戏来进入自制软件菜单，不要从相册打开：从相册打开时内存有限，存档很大的游戏可能放不下。
 

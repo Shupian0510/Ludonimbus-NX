@@ -19,7 +19,7 @@ Homebrew for Switch consoles running Atmosphère. It backs up your Switch saves 
 
 ## Install
 
-1. Download `ludonimbus.nro` from [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases) (before the first release: the `ludonimbus-nro` artifact of the latest build under Actions).
+1. Download the latest `ludonimbus.nro` from [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest).
 2. Copy it to `sdmc:/switch/` on the SD card.
 3. Open it from the homebrew menu. Open the homebrew menu by holding R while starting a game, not from the Album: from the Album, homebrew has little memory, and games with big saves may not fit.
 
