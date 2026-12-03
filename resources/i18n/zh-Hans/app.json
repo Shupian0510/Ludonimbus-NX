@@ -105,7 +105,7 @@
     "link_auto": "自动",
     "link_pc": "只通过电脑",
     "link_cloud": "只用直连云盘",
-    "link_explained": "自动：电脑开着时通过电脑，电脑关着时直连云盘。只用直连云盘：不连电脑，备份直接放进云盘，电脑开机后收进存档库；取回时每个游戏只能选最新的一份。直连云盘要先在电脑上给这台 Switch 打开（设置 → Switch），并通过电脑连过一次。",
+    "link_explained": "自动：电脑开着时通过电脑，电脑关着时直连云盘。只用直连云盘：存档不经过电脑（电脑开着时，只问它这台 Switch 还能不能连云盘），备份直接放进云盘，电脑开机后收进存档库；取回时每个游戏只能选最新的一份。直连云盘要先在电脑上给这台 Switch 打开（设置 → Switch），并通过电脑连过一次。",
     "pc": "电脑",
     "now": "现在",
     "now_pc_at": "通过电脑 · {}",
@@ -123,6 +123,21 @@
     "reconnect": "重新连接",
     "pair_another": "与其他电脑配对…",
     "pair_again": "重新配对…"
+  },
+  "update": {
+    "title": "更新",
+    "check": "检查更新",
+    "checking": "正在检查…",
+    "latest": "已是最新版本",
+    "found": "更新到 {}",
+    "failed": "没能检查，再试一次",
+    "auto": "打开时检查更新",
+    "notify": "Ludonimbus {} 可以更新了，在「关于」里更新",
+    "downloading": "正在下载 Ludonimbus {}… {}%",
+    "restarting": "下载好了，Ludonimbus 马上重新打开…",
+    "not_updated": "没有更新：{}",
+    "updated": "已更新到 Ludonimbus {}",
+    "failed_before": "上次的更新没有装上，还是原来的版本。可以在「关于」里再试一次。"
   },
   "about": {
     "text": "通过电脑上的 Ludonimbus 把 Switch 存档备份到你自己的云盘，需要时再取回。",
@@ -181,7 +196,7 @@
     "cloud_busy": "云端忙，请稍后再试",
     "cloud_full": "云盘空间满了",
     "cloud_clock": "云端不认这台 Switch 的时间：请校准时钟（系统设置 → 主机 → 日期与时间）",
-    "google_revoked": "给这台 Switch 的 Google 登录已撤销：在电脑上重新打开直连云盘",
+    "google_revoked": "给这台 Switch 的 Google 登录已撤销：在电脑上关掉直连云盘，再重新打开",
     "no_answer": "没有回应：",
     "unpaired": "电脑已经不认识这台 Switch（在电脑上取消了配对）：请在「设置」里重新配对",
     "no_cloud_yet": "这台 Switch 还不能自己连云盘：先在电脑上给它打开「直连云盘」（设置 → Switch），再通过电脑连一次",
@@ -192,6 +207,12 @@
     "cant_open_save": "打不开这个游戏的存档（游戏还在运行吗？）：",
     "pc_too_old": "电脑上的 Ludonimbus 版本太旧，请更新",
     "app_too_old": "这个应用版本太旧，请更新",
-    "cert_mismatch": "电脑回应的证书和它宣布的不一样，没有配对。"
+    "cert_mismatch": "电脑回应的证书和它宣布的不一样，没有配对。",
+    "update_no_answer": "GitHub 没有回应（{}）",
+    "update_bad_answer": "GitHub 上没有这个应用能自己安装的版本",
+    "update_damaged": "下载的文件不完整，请再试一次",
+    "update_cant_write": "写不进 SD 卡（空间够吗？）",
+    "update_try_again": "请稍后再试",
+    "update_by_hand": "认不出这个应用在 SD 卡上的位置：请从 GitHub 下载 {}"
   }
 }

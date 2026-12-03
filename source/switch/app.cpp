@@ -25,6 +25,11 @@ App& App::get() {
 void App::init(const std::string& version) {
     version_ = version;
     cfg = config_load(CONFIG_PATH);
+    if (cfg.version != version) {
+        updated_ = !cfg.version.empty();
+        cfg.version = version;
+        config_save(cfg, CONFIG_PATH);
+    }
     std::string json;
     CloudSettings s;
     if (unseal_file(CLOUD_PATH, json) && parse_cloud_settings(json, s)) shown_.cloud = s.describe();
@@ -32,6 +37,7 @@ void App::init(const std::string& version) {
     shown_.pc_name = cfg.pc_name;
     shown_.pc_host = cfg.pc_host;
     shown_.link_mode = cfg.link;
+    shown_.updates = cfg.updates;
 }
 
 Shown App::shown() {
@@ -77,7 +83,7 @@ void App::make_engine() {
     };
 }
 
-bool App::use_pc() {
+bool App::ask_pc(int connect_ms) {
     client_.host = cfg.pc_host;
     client_.port = cfg.pc_port;
     client_.fingerprint = cfg.pc_fingerprint;
@@ -85,7 +91,7 @@ bool App::use_pc() {
     std::string name;
     bool pairing = false;
     // A PC that is off never answers: don't wait long.
-    if (!client_.hello(name, pairing, 4000)) {
+    if (!client_.hello(name, pairing, connect_ms)) {
         link_error_ = client_.error;
         return false;
     }
@@ -133,6 +139,11 @@ bool App::use_pc() {
         std::lock_guard<std::mutex> g(lock_);
         if (direct_state_ == DirectState::Off || direct_state_ == DirectState::Unsupported) shown_.cloud.clear();
     }
+    return true;
+}
+
+bool App::use_pc() {
+    if (!ask_pc(4000)) return false;
     engine_->use(client_);
     link_ = Link::Pc;
     return true;
@@ -179,6 +190,7 @@ void App::publish() {
     s.status = status_;
     s.name = cfg.name.empty() ? cfg.device_name : cfg.name;
     s.link_mode = cfg.link;
+    s.updates = cfg.updates;
     if (engine_) {
         for (const auto& r : rows_) s.undoable[row_key(r)] = engine_->can_undo(r);
         s.checking = link_ != Link::Offline && engine_->checking(rows_);
@@ -198,9 +210,17 @@ Row* App::row(const std::string& key) {
 }
 
 bool App::use_cloud_only() {
+    // Saves don't go through the PC, but it decides whether this Switch may
+    // reach the cloud: one that was removed, or had direct access turned
+    // off, deletes the cloud's sign-in (Google can't end that one alone), and
+    // its backups would wait in an inbox the PC no longer takes in. A PC that
+    // is off or elsewhere changes nothing, and isn't waited for long.
+    ask_pc(1500);
+    link_error_.clear();
     if (use_cloud()) return true;
     // Without the settings the PC gives once, the Switch can't.
-    link_error_ = unpaired_ ? text::UNPAIRED() : text::NO_CLOUD_YET();
+    bool unsupported = direct_state_ == DirectState::Unsupported && !direct_note_.empty();
+    link_error_ = unpaired_ ? text::UNPAIRED() : unsupported ? direct_note_ : text::NO_CLOUD_YET();
     return false;
 }
 
@@ -282,12 +302,18 @@ void App::set_link(const std::string& mode, std::function<void()> done) {
             config_save(cfg, CONFIG_PATH);
             link_ = Link::None;
             if (!engine_) make_engine();
-            // Only the cloud: the PC, if it answers, hands over the newest
-            // settings first (direct access may just have been turned on).
-            if (cfg.link == "cloud") use_pc();
             connect_now();
         },
         done);
+}
+
+void App::set_updates(bool on) {
+    run(
+        [this, on] {
+            cfg.updates = on;
+            config_save(cfg, CONFIG_PATH);
+        },
+        nullptr);
 }
 
 void App::recheck(std::function<void()> done) {

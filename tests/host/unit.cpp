@@ -5,7 +5,8 @@
 // seen.json the PC writes read back, taking the newest version and undoing
 // it, a refused backup put back, users the PC doesn't know left out. And
 // how the user chose to sync, kept; discovery asking every address three
-// times and listing each PC once.
+// times and listing each PC once; the app's own updates: GitHub's answer,
+// the download checked, the program replaced.
 //
 //   unit_test <work dir>
 #include "cloud.hpp"
@@ -16,6 +17,7 @@
 #include "sealed.hpp"
 #include "strings.hpp"
 #include "sync.hpp"
+#include "update.hpp"
 #include "zipio.hpp"
 
 #include <algorithm>
@@ -594,6 +596,88 @@ static void discovery() {
     check(found.size() == 1 && pc.asked == 6, "one PC answering on two addresses is listed once: " + std::to_string(found.size()));
 }
 
+/// A Switch program as far as the updater looks: its mark, then `fill`.
+static std::string program(char fill) {
+    std::string s(0x200, fill);
+    s.replace(0x10, 4, "NRO0");
+    return s;
+}
+
+static std::string sha_of(const std::string& s) { return sha256_hex((const uint8_t*)s.data(), s.size()); }
+
+/// GitHub's answer about a release with one file.
+static std::string release_json(const std::string& tag, const std::string& body, const std::string& digest, const std::string& more = "",
+                                const std::string& url = "https://github.com/Shupian0510/Ludonimbus-NX/releases/download/v0.5.0/ludonimbus.nro") {
+    return "{\"tag_name\":\"" + tag + "\"," + more + "\"assets\":[{\"name\":\"notes.txt\",\"size\":3,\"browser_download_url\":\"https://x/\"}," +
+           "{\"name\":\"ludonimbus.nro\",\"size\":" + std::to_string(body.size()) + ",\"digest\":\"" + digest + "\",\"browser_download_url\":\"" + url + "\"}]}";
+}
+
+static void updates(const fs::path& work) {
+    check(newer_version("0.4.1", "0.4.0") && newer_version("0.10.0", "0.9.9") && newer_version("1.0.0", "0.99.0"), "newer versions are newer");
+    check(!newer_version("0.4.0", "0.4.0") && !newer_version("0.3.9", "0.4.0") && !newer_version("0.5", "0.4.0") && !newer_version("0.5.0-rc1", "0.4.0") &&
+              !newer_version("", "0.4.0"),
+          "the same, an older one and what isn't a version are not");
+
+    std::string body = program('n'), good = release_json("v0.5.0", body, "sha256:" + sha_of(body));
+    Release r;
+    std::string error;
+    check(parse_release(good, r, error) && r.version == "0.5.0" && r.size == body.size() && r.sha256 == sha_of(body), "the release's program is found");
+    std::string sha = "sha256:" + sha_of(body);
+    check(!parse_release(release_json("v0.5.0", body, sha, "\"draft\":true,"), r, error) && !parse_release(release_json("v0.5.0", body, sha, "\"prerelease\":true,"), r, error) &&
+              !parse_release(release_json("nightly", body, sha), r, error),
+          "drafts, pre-releases and other tags are not installed");
+    check(!parse_release(release_json("v0.5.0", body, ""), r, error) && !parse_release(release_json("v0.5.0", body, "sha256:ab"), r, error), "nothing without a checksum");
+    check(!parse_release(release_json("v0.5.0", body, sha, "", "https://github.com/someone/else/releases/download/v0.5.0/ludonimbus.nro"), r, error), "nothing from elsewhere");
+    check(!parse_release("<html>", r, error) && !parse_release("[]", r, error) && error == text::UPDATE_BAD_ANSWER(), "an answer that isn't a release");
+
+    FakeHttp http;
+    std::string sent_body = body;
+    http.answer = [&](const HttpRequest& q) -> FakeHttp::Answer {
+        if (contains(q.url, "api.github.com")) return {200, good, {}};
+        return {200, sent_body, {}};
+    };
+    Bytes b;
+    check(latest_release(http, r, error) && http.sent[0].url == "https://api.github.com/repos/Shupian0510/Ludonimbus-NX/releases/latest", "GitHub is asked for the latest release");
+    check(download_release(http, r, b, error) && b == bytes(body) && http.sent[1].follow, "the program is downloaded and checked");
+    sent_body = program('x');
+    check(!download_release(http, r, b, error) && error == text::UPDATE_DAMAGED(), "other bytes of the same size are refused");
+    sent_body = body.substr(0, 0x180);
+    check(!download_release(http, r, b, error), "half a file is refused");
+    std::string page(0x200, 'p');
+    Release odd{"0.5.0", r.url, page.size(), sha_of(page)};
+    check(!is_release_program(bytes(page), odd), "what isn't a Switch program is refused, whatever its checksum");
+    FakeHttp away;
+    away.answer = [](const HttpRequest&) -> FakeHttp::Answer { return {403, "rate limit", {}}; };
+    check(!latest_release(away, r, error) && contains(error, "403"), "GitHub refusing is said so");
+
+    // On the SD card.
+    parse_release(good, r, error);
+    std::string path = (work / "update" / "ludonimbus.nro").string();
+    put(path, program('o'));
+    check(stage_update(path, bytes(body), r, error) && get(path) == program('o') && get(path + ".new") == body, "staged: the running program is untouched");
+    check(apply_update(path) && get(path) == body && !fs::exists(path + ".new") && !fs::exists(path + ".old"), "replaced, nothing left beside it");
+    check(!apply_update(path) && get(path) == body, "nothing staged: nothing replaced");
+    check(!stage_update(path, bytes(program('x')), r, error) && !fs::exists(path + ".new") && error == text::UPDATE_CANT_WRITE(), "a file the card didn't keep whole isn't kept");
+    put(path + ".new", "half");
+    put(path + ".old", "older");
+    check(tidy_update(path) && !fs::exists(path + ".new") && !fs::exists(path + ".old") && get(path) == body, "leftovers are removed at start, and said");
+    check(!tidy_update(path), "nothing left: nothing said");
+    // The old program can't be moved away (a folder that isn't empty is in the way).
+    put(path + ".new", body);
+    put(path, program('o'));
+    put(path + ".old/in/the/way", "x");
+    check(!apply_update(path) && get(path) == program('o') && fs::exists(path + ".new"), "when it can't be replaced the old program stays");
+
+    std::string cfg = (work / "update" / "config.json").string();
+    Config c = config_load(cfg);
+    check(c.updates && c.version.empty(), "a new Switch checks for updates");
+    c.updates = false;
+    c.version = "0.4.0";
+    config_save(c, cfg);
+    c = config_load(cfg);
+    check(!c.updates && c.version == "0.4.0", "not checking, and the version that ran, are kept");
+}
+
 int main(int argc, char** argv) {
     fs::path work = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "ludonimbus-unit";
     fs::remove_all(work);
@@ -609,6 +693,7 @@ int main(int argc, char** argv) {
     direct_others(work);
     connection_choice(work);
     discovery();
+    updates(work);
     printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
     return failures ? 1 : 0;
 }

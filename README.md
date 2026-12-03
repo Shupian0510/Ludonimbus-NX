@@ -19,7 +19,7 @@ Homebrew for Switch consoles running Atmosphère. It backs up your Switch saves 
 
 ## Install
 
-1. Download `ludonimbus.nro` from [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases) (before the first release: the `ludonimbus-nro` artifact of the latest build under Actions).
+1. Download the latest `ludonimbus.nro` from [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest).
 2. Copy it to `sdmc:/switch/` on the SD card.
 3. Open it from the homebrew menu. Open the homebrew menu by holding R while starting a game, not from the Album: from the Album, homebrew has little memory, and games with big saves may not fit.
 
@@ -70,7 +70,7 @@ A game you have never played with this user gets its save made when you take one
 
 - **Automatic**: through the PC while it is on, straight to the cloud while it is off.
 - **Only the PC**: always through the PC; with the PC off, nothing syncs.
-- **Only the cloud, directly**: never asks the PC.
+- **Only the cloud, directly**: nothing goes through the PC. When it is on, the Switch only asks it whether it may still reach the cloud.
 
 **Settings → Now** says how it syncs at the moment: through which PC, straight to which cloud, or why it can't.
 
@@ -84,7 +84,13 @@ From then on, while the PC is off (or always, with **Only the cloud, directly**)
 - **Back up** puts the saves into this Switch's inbox in the cloud, shown as *Backed up (waiting for the PC)*. While Ludonimbus runs on the PC, it files them into the history every few minutes (or when you click **Take in now**); when the Switch is back on your network, the PC takes them in at once.
 - **Take a save…** offers this user's newest save, and the newest save of each other version of the game (Ryujinx, Eden, a recompilation, the PC version), which the PC readied for this Switch beforehand, converted where needed. Older versions are taken while the PC is on.
 
-The cloud's sign-in is kept on the SD card, sealed with a key only this console has. The Google Drive sign-in is made for this Switch alone, and the PC revokes it when you turn direct access off or remove the Switch; a WebDAV password or S3 key can only be changed on the cloud's side.
+The cloud's sign-in is kept on the SD card, sealed with a key only this console has. The Google Drive sign-in is made for this Switch alone. After you turn direct access off or remove the Switch on the PC, the Switch deletes the cloud's sign-in the next time it reaches the PC; until then it stays valid. If the Switch is lost, change the WebDAV password or S3 key on the cloud's side; for Google Drive, remove Ludonimbus at [myaccount.google.com/permissions](https://myaccount.google.com/permissions), which signs out every device (Google can't revoke a single one). Ludonimbus 1.0.0 and 1.0.1 on the PC do that by themselves when you turn direct access off or remove the Switch.
+
+## Updates
+
+When the app opens, it asks GitHub whether there is a newer version and says so. **About → Update** downloads it, checks it against the checksum GitHub gives for the release, and opens the new version by itself. Nothing is installed until you choose it, and the old version stays until the new one is whole on the SD card. Turn the question off with **About → Check for updates when opened**; GitHub then isn't contacted unless you check yourself.
+
+Versions before 0.4.0 can't update themselves: copy the new `ludonimbus.nro` over the old one once.
 
 ## When something goes wrong
 

@@ -69,7 +69,7 @@ inline std::string CLOUD_BUSY() { return tr("cloud_busy", "The cloud is busy; tr
 inline std::string CLOUD_FULL() { return tr("cloud_full", "The cloud is full"); }
 inline std::string CLOUD_CLOCK() { return tr("cloud_clock", "The cloud refused the Switch's time: set the clock (System Settings > System > Date and Time)"); }
 inline std::string GOOGLE_REVOKED() {
-    return tr("google_revoked", "The Google sign-in made for this Switch was revoked: turn direct access on again on the PC");
+    return tr("google_revoked", "The Google sign-in made for this Switch was revoked: turn direct access off and on again on the PC");
 }
 inline std::string NO_ANSWER() { return tr("no_answer", "No answer: "); }
 
@@ -81,6 +81,16 @@ inline std::string NO_CLOUD_YET() {
     return tr("no_cloud_yet",
               "This Switch can't reach the cloud by itself yet: turn on direct cloud access for it on the PC (Settings > Switch), "
               "then connect through the PC once");
+}
+
+// Updating the app itself.
+inline std::string update_no_answer(const std::string& why) { return fill(tr("update_no_answer", "GitHub didn't answer ({})"), {why}); }
+inline std::string UPDATE_BAD_ANSWER() { return tr("update_bad_answer", "GitHub has no version this app can install by itself"); }
+inline std::string UPDATE_DAMAGED() { return tr("update_damaged", "The download isn't the whole file; try again"); }
+inline std::string UPDATE_CANT_WRITE() { return tr("update_cant_write", "It couldn't be written to the SD card (is there room?)"); }
+inline std::string UPDATE_TRY_AGAIN() { return tr("update_try_again", "Try again in a moment"); }
+inline std::string update_by_hand(const std::string& version) {
+    return fill(tr("update_by_hand", "The app can't tell where it is on the SD card: download {} from GitHub"), {version});
 }
 
 }  // namespace text

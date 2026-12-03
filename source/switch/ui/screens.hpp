@@ -17,6 +17,10 @@ public:
     static void reload();
     /// Open the Settings tab.
     static void show_settings();
+    /// Open the About tab.
+    static void show_about();
+    /// Where updating the app stands has changed (About says it).
+    static void update_changed();
 
 private:
     brls::TabFrame* tabs_ = nullptr;

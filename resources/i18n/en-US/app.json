@@ -105,7 +105,7 @@
     "link_auto": "Automatic",
     "link_pc": "Only the PC",
     "link_cloud": "Only the cloud, directly",
-    "link_explained": "Automatic: the PC while it's on, the cloud directly while it's off. Only the cloud: the PC isn't asked; backups go straight to the cloud and the PC files them into the history when it's on, and only each game's newest save can be taken. Direct cloud access has to be turned on for this Switch on the PC first (Settings → Switch), and the Switch connected through the PC once.",
+    "link_explained": "Automatic: the PC while it's on, the cloud directly while it's off. Only the cloud: nothing goes through the PC (when it's on, it's only asked whether this Switch may still reach the cloud); backups go straight to the cloud and the PC files them into the history when it's on, and only each game's newest save can be taken. Direct cloud access has to be turned on for this Switch on the PC first (Settings → Switch), and the Switch connected through the PC once.",
     "pc": "PC",
     "now": "Now",
     "now_pc_at": "Through the PC · {}",
@@ -123,6 +123,21 @@
     "reconnect": "Connect again",
     "pair_another": "Pair with another PC…",
     "pair_again": "Pair again…"
+  },
+  "update": {
+    "title": "Update",
+    "check": "Check for updates",
+    "checking": "Checking…",
+    "latest": "Up to date",
+    "found": "Update to {}",
+    "failed": "Couldn't check, try again",
+    "auto": "Check for updates when opened",
+    "notify": "Ludonimbus {} is out: update it in About",
+    "downloading": "Downloading Ludonimbus {}… {}%",
+    "restarting": "Downloaded. Ludonimbus opens again in a moment…",
+    "not_updated": "Not updated: {}",
+    "updated": "Updated to Ludonimbus {}",
+    "failed_before": "The last update wasn't installed; this is still the old version. You can try again in About."
   },
   "about": {
     "text": "Backs up your Switch saves to your own cloud through Ludonimbus on your PC, and takes them back when you choose.",
@@ -181,7 +196,7 @@
     "cloud_busy": "The cloud is busy; try again in a moment",
     "cloud_full": "The cloud is full",
     "cloud_clock": "The cloud refused the Switch's time: set the clock (System Settings → System → Date and Time)",
-    "google_revoked": "The Google sign-in made for this Switch was revoked: turn direct access on again on the PC",
+    "google_revoked": "The Google sign-in made for this Switch was revoked: turn direct access off and on again on the PC",
     "no_answer": "No answer: ",
     "unpaired": "The PC doesn't know this Switch any more (it was unpaired there): pair again in Settings",
     "no_cloud_yet": "This Switch can't reach the cloud by itself yet: turn on direct cloud access for it on the PC (Settings → Switch), then connect through the PC once",
@@ -192,6 +207,12 @@
     "cant_open_save": "Couldn't open this game's save (is the game running?): ",
     "pc_too_old": "Ludonimbus on the PC is too old for this app: update it",
     "app_too_old": "This app is too old for Ludonimbus on the PC: update it",
-    "cert_mismatch": "The PC answered with another certificate than it announced. Not paired."
+    "cert_mismatch": "The PC answered with another certificate than it announced. Not paired.",
+    "update_no_answer": "GitHub didn't answer ({})",
+    "update_bad_answer": "GitHub has no version this app can install by itself",
+    "update_damaged": "The download isn't the whole file; try again",
+    "update_cant_write": "It couldn't be written to the SD card (is there room?)",
+    "update_try_again": "Try again in a moment",
+    "update_by_hand": "The app can't tell where it is on the SD card: download {} from GitHub"
   }
 }

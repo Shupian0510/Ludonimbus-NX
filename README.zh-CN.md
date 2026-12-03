@@ -19,7 +19,7 @@
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases) 下载 `ludonimbus.nro`（第一个正式版发布前：Actions 里最新一次构建的 `ludonimbus-nro` 产物）。
+1. 从 [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) 下载最新版本的 `ludonimbus.nro`。
 2. 复制到 SD 卡的 `sdmc:/switch/` 里。
 3. 从自制软件菜单打开。请按住 R 启动任意游戏来进入自制软件菜单，不要从相册打开：从相册打开时内存有限，存档很大的游戏可能放不下。
 
@@ -70,7 +70,7 @@
 
 - **自动**：电脑开着时通过电脑，电脑关着时直连云盘。
 - **只通过电脑**：总是通过电脑；电脑关着时不同步。
-- **只用直连云盘**：完全不连电脑。
+- **只用直连云盘**：存档不经过电脑。电脑开着时，只问它这台 Switch 还能不能连云盘。
 
 **设置 → 现在** 写着此刻是怎么同步的：通过哪台电脑、直连哪个云盘，或者为什么连不上。
 
@@ -84,7 +84,13 @@
 - **备份**直接放进云盘里这台 Switch 的收件箱，显示「已备份（等电脑收进）」。电脑上的 Ludonimbus 开着时每隔几分钟（或点 **现在收取**）把它们收进版本历史；Switch 回到局域网时会让电脑当场收下。
 - **取回存档…** 里有这个使用者最新的一份，以及这个游戏其他版本（Ryujinx、Eden、重编译版、PC 版）各自最新的一份。这些是电脑提前为这台 Switch 准备好的，需要转换的已经转换好。更早的版本要等电脑开着再取。
 
-云盘的登录信息加密存在 SD 卡上，用的是只有这台主机有的密钥。Google Drive 的登录是给这台 Switch 单独做的，在电脑上关掉直连或移除这台 Switch 时会撤销；WebDAV 密码和 S3 密钥电脑撤销不了，需要时到云盘那边改。
+云盘的登录信息加密存在 SD 卡上，用的是只有这台主机有的密钥。Google Drive 的登录是给这台 Switch 单独做的。在电脑上关掉直连或移除这台 Switch 后，Switch 下次连上电脑时删掉云盘的登录信息；在那之前它仍然有效。Switch 丢了的话，WebDAV 密码和 S3 密钥到云盘那边改；Google Drive 在 [myaccount.google.com/permissions](https://myaccount.google.com/permissions) 里移除 Ludonimbus，所有设备都会退出登录（Google 不能只撤销一台）。电脑上的 Ludonimbus 1.0.0 和 1.0.1 在关掉直连或移除 Switch 时会自己这样做。
+
+## 更新
+
+打开应用时会问 GitHub 有没有新版本，有就提示。在 **关于 → 更新** 按一下，就会下载、按 GitHub 给出的校验值核对，然后自动重新打开新版本。你不选就不会安装；新版本完整写进 SD 卡之前，旧版本一直在。不想问的话，关掉 **关于 → 打开时检查更新**，之后只有你自己点检查时才会连 GitHub。
+
+0.4.0 以前的版本不能自己更新：把新的 `ludonimbus.nro` 复制过去覆盖一次。
 
 ## 遇到问题
 
