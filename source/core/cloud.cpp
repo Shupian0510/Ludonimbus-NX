@@ -3,10 +3,12 @@
 #include "strings.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <jansson.h>
 #include <set>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -81,6 +83,7 @@ std::string failure(const HttpResult& r) {
             return text::CLOUD_LOGIN();
         case 403:
             return text::CLOUD_DENIED();
+        case 423:
         case 429:
         case 503:
             return text::CLOUD_BUSY();
@@ -95,6 +98,13 @@ bool ok(int status) { return status >= 200 && status < 300; }
 
 // ---------------------------------------------------------------------------
 // WebDAV: the server's URL, the folder below it, then the path; Basic auth.
+//
+// Files go up under a temporary name and are moved into place, except on
+// servers whose `MOVE` doesn't work (the PC's `cloud/webdav.rs` does the
+// same): Nutstore never replaces a file with it, so it gets direct uploads
+// from the start (its `PUT` shows a file only once all of it arrived), and
+// OpenList answers 500 or 423 whenever anything else writes to its database.
+// The others get direct uploads from the first `MOVE` that fails on.
 
 class WebDavStore : public CloudStore {
 public:
@@ -104,6 +114,8 @@ public:
             base_ = u.scheme + "://" + u.host + u.path;
             if (base_.back() != '/') base_ += '/';
             for (const auto& seg : segments(s.folder)) base_ += uri_encode(seg, false) + "/";
+            for (const char* name : {"jianguoyun", "nutstore"})
+                if (u.host.find(name) != std::string::npos) atomic_ = false;
         }
         std::string creds = s.username + ":" + s.password;
         auth_ = "Basic " + base64((const uint8_t*)creds.data(), creds.size());
@@ -111,8 +123,9 @@ public:
 
     bool get(const std::string& path, Bytes& out, bool& missing) override {
         missing = false;
-        HttpResult r = send("GET", url(path, false), {}, {}, true);
-        if (r.status == 404) {
+        HttpResult r = patient("GET", url(path, false), {}, true);
+        // Nutstore's 409 when the folder above the file's is missing too.
+        if (r.status == 404 || (r.status == 409 && r.text().find("AncestorsNotFound") != std::string::npos)) {
             missing = true;
             return false;
         }
@@ -128,36 +141,68 @@ public:
         auto segs = segments(path);
         if (segs.empty()) return false;
         std::string parent = join(std::vector<std::string>(segs.begin(), segs.end() - 1));
+        if (!atomic_) return put_to(path, parent, data);
         // Up under a name nobody reads (not `.zip`), then moved into place.
         std::string tmp = join({parent, segs.back() + ".part"});
-        HttpResult r = send("PUT", url(tmp, false), data, {});
-        if (r.status == 404 || r.status == 409) {
-            if (!make_dirs(parent)) return false;
-            r = send("PUT", url(tmp, false), data, {});
-        }
-        if (!ok(r.status)) {
-            error = failure(r);
-            return false;
-        }
+        if (!put_to(tmp, parent, data)) return false;
+        // Once: after a lost answer the file is already in its place.
         HttpResult m = send("MOVE", url(tmp, false), {}, {{"Destination", url(path, false)}, {"Overwrite", "T"}});
         if (ok(m.status)) return true;
-        // Servers that refuse to move: straight to the real name.
-        if (m.status == 403 || m.status == 405 || m.status == 501 || m.status == 502) {
-            HttpResult d = send("PUT", url(path, false), data, {});
+        if (!move_failed(m.status)) {
+            error = failure(m);
             send("DELETE", url(tmp, false), {}, {});
-            if (ok(d.status)) return true;
-            error = failure(d);
             return false;
         }
+        // Straight to the real name, also over what the failed move left there.
+        bool done = put_to(path, parent, data);
+        if (done) atomic_ = false;
         send("DELETE", url(tmp, false), {}, {});
-        error = failure(m);
-        return false;
+        return done;
     }
 
 private:
     Http& http_;
     std::string base_, auth_;
     std::set<std::string> known_;
+    /// Up under a temporary name and moved; off once a move didn't work.
+    bool atomic_ = true;
+
+    /// The server can't put the file in its place with `MOVE`, and a direct
+    /// `PUT` should. Not when it is busy, full or refuses the sign-in: a
+    /// `PUT` fares no better.
+    static bool move_failed(int status) {
+        for (int s : {403, 405, 409, 412, 423, 500, 501, 502})
+            if (s == status) return true;
+        return false;
+    }
+
+    /// One whole file, its folders made when the server says they're missing.
+    bool put_to(const std::string& path, const std::string& parent, const Bytes& data) {
+        HttpResult r = patient("PUT", url(path, false), data);
+        if (r.status == 404 || r.status == 409) {
+            if (!make_dirs(parent)) return false;
+            r = patient("PUT", url(path, false), data);
+        }
+        if (ok(r.status)) return true;
+        error = failure(r);
+        return false;
+    }
+
+    /// `send`, again when the server turns the request away for the moment:
+    /// at most twice more, after the wait it asks for (up to 10 s), else 1 s
+    /// and 2 s. Only for requests that do the same when they arrive twice.
+    HttpResult patient(const std::string& method, const std::string& u, const Bytes& body, bool follow = false) {
+        for (int attempt = 0;; attempt++) {
+            HttpResult r = send(method, u, body, {}, follow);
+            bool busy = r.status == 423 || r.status == 429 || r.status == 500 || (r.status >= 502 && r.status <= 504);
+            if (!busy || attempt == 2) return r;
+            std::string asked = r.header("retry-after");
+            long wait = 1L << attempt;
+            if (!asked.empty() && asked.find_first_not_of("0123456789") == std::string::npos) wait = strtol(asked.c_str(), nullptr, 10);
+            if (wait > 10) return r;
+            std::this_thread::sleep_for(std::chrono::seconds(wait));
+        }
+    }
 
     std::string url(const std::string& path, bool dir) const {
         std::string u = base_;
