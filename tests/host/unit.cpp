@@ -231,10 +231,99 @@ static void webdav() {
     done = store->put("consoles/nx-abc/inbox/01Y.zip", bytes("zip"));
     check(done && http.sent.size() == 4 && http.sent[2].method == "PUT" && !contains(http.sent[2].url, ".part") && http.sent[3].method == "DELETE",
           "WebDAV: a server that won't move gets the real name straight away");
+    http.sent.clear();
+    done = store->put("consoles/nx-abc/inbox/01Z.zip", bytes("zip"));
+    check(done && http.sent.size() == 1 && http.sent[0].method == "PUT" && !contains(http.sent[0].url, ".part"),
+          "WebDAV: and from then on only the real name");
     Bytes b;
     bool missing = false;
     check(!store->get("consoles/nx-abc/outbox.json", b, missing) && missing, "WebDAV: a missing file is missing");
     check(store->get("consoles/nx-abc/seen.json", b, missing) && std::string(b.begin(), b.end()) == "{\"files\":{}}", "WebDAV: a file reads");
+}
+
+/// Servers whose `MOVE` fails, and ones that are busy for a moment.
+static void webdav_servers() {
+    CloudSettings s;
+    s.kind = "webdav";
+    s.url = "https://dav.example.com/dav";
+    s.folder = "Ludonimbus";
+    // A `MOVE` that fails (OpenList: 500 and 423, Nutstore: 409): the file
+    // goes up under its real name, and the temporary one is deleted.
+    for (int status : {403, 405, 409, 412, 423, 500, 501, 502}) {
+        FakeHttp http;
+        http.answer = [&](const HttpRequest& r) -> FakeHttp::Answer { return {r.method == "MOVE" ? status : 201, "", {}}; };
+        auto store = make_store(s, http);
+        bool done = store->put("inbox/01X.zip", bytes("zip"));
+        std::string trail;
+        for (const auto& r : http.sent) trail += r.method + (contains(r.url, ".part") ? " part, " : " zip, ");
+        check(done && trail == "PUT part, MOVE part, PUT zip, DELETE part, ", "WebDAV: a move answered " + std::to_string(status) + ": " + trail);
+    }
+    // Busy, full or signed out: no better with a direct upload.
+    for (int status : {401, 429, 503, 507}) {
+        FakeHttp http;
+        http.answer = [&](const HttpRequest& r) -> FakeHttp::Answer { return {r.method == "MOVE" ? status : 201, "", {}}; };
+        auto store = make_store(s, http);
+        bool done = store->put("inbox/01X.zip", bytes("zip"));
+        check(!done && !store->error.empty() && http.sent.size() == 3 && http.sent[2].method == "DELETE",
+              "WebDAV: a move answered " + std::to_string(status) + " is an error");
+    }
+    // A direct upload that fails as well says so, and the next file is tried
+    // with a move again.
+    {
+        FakeHttp http;
+        http.answer = [&](const HttpRequest& r) -> FakeHttp::Answer {
+            if (r.method == "MOVE") return {500, "", {}};
+            return {r.method == "PUT" && !contains(r.url, ".part") ? 507 : 201, "", {}};
+        };
+        auto store = make_store(s, http);
+        bool first = store->put("inbox/01X.zip", bytes("zip"));
+        size_t sent = http.sent.size();
+        bool second = store->put("inbox/01Y.zip", bytes("zip"));
+        check(!first && !second && !store->error.empty() && sent == 4 && http.sent.size() == 8, "WebDAV: no way in is an error");
+    }
+    // Nutstore: straight to the real name from the start; its 409 for a
+    // missing folder is a missing file when reading.
+    {
+        CloudSettings n = s;
+        n.url = "https://dav.jianguoyun.com/dav/";
+        FakeHttp http;
+        http.answer = [&](const HttpRequest& r) -> FakeHttp::Answer {
+            if (r.method == "GET") return {409, contains(r.url, "seen") ? "<s:exception>AncestorsNotFound</s:exception>" : "", {}};
+            return {201, "", {}};
+        };
+        auto store = make_store(n, http);
+        bool done = store->put("inbox/01X.zip", bytes("zip"));
+        check(done && http.sent.size() == 1 && http.sent[0].method == "PUT" && !contains(http.sent[0].url, ".part"), "Nutstore: uploaded directly");
+        Bytes b;
+        bool missing = false;
+        check(!store->get("seen.json", b, missing) && missing, "Nutstore: a file in a missing folder is missing");
+        check(!store->get("outbox.json", b, missing) && !missing && !store->error.empty(), "Nutstore: another 409 is an error");
+    }
+    // Locked or busy for a moment: asked again, at most twice.
+    for (int status : {423, 429, 500, 502, 503, 504}) {
+        FakeHttp http;
+        int left = 2;
+        http.answer = [&](const HttpRequest& r) -> FakeHttp::Answer {
+            if (r.method == "PUT" && left > 0) {
+                left--;
+                return {status, "", {{"retry-after", "0"}}};
+            }
+            return {201, "", {}};
+        };
+        auto store = make_store(s, http);
+        check(store->put("inbox/01X.zip", bytes("zip")) && http.sent.size() == 4, "WebDAV: an upload answered " + std::to_string(status) + " goes again");
+    }
+    {
+        FakeHttp http;
+        http.answer = [&](const HttpRequest&) -> FakeHttp::Answer { return {503, "", {{"retry-after", "0"}}}; };
+        auto store = make_store(s, http);
+        Bytes b;
+        bool missing = false;
+        check(!store->get("seen.json", b, missing) && !missing && http.sent.size() == 3, "WebDAV: a server that stays busy is an error after three tries");
+        http.sent.clear();
+        http.answer = [&](const HttpRequest&) -> FakeHttp::Answer { return {429, "", {{"retry-after", "120"}}}; };
+        check(!store->get("seen.json", b, missing) && http.sent.size() == 1, "WebDAV: a long wait isn't waited for");
+    }
 }
 
 static void s3() {
@@ -687,6 +776,7 @@ int main(int argc, char** argv) {
     zips_and_sealing();
     settings();
     webdav();
+    webdav_servers();
     s3();
     drive();
     direct(work);
