@@ -48,6 +48,10 @@ struct Config {
     /// when it answers, else the cloud), `pc` (only the PC), `cloud` (only
     /// the cloud, with the settings the PC gave once).
     std::string link = "auto";
+    /// Ask GitHub for a newer version when the app opens.
+    bool updates = true;
+    /// The version that ran last (empty: none that kept it).
+    std::string version;
     /// By user id (32 hex digits).
     std::map<std::string, UserPref> users;
     /// Per game and user: `<title id>@<user>`.

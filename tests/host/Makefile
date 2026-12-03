@@ -6,7 +6,7 @@ CXX ?= g++
 CXXFLAGS ?= -std=gnu++17 -O1 -g -Wall -Wextra -Wno-unused-parameter
 CORE := ../../source/core
 COMMON := $(CORE)/util.cpp $(CORE)/zipio.cpp $(CORE)/net.cpp $(CORE)/protocol.cpp $(CORE)/config.cpp $(CORE)/sync.cpp \
-          $(CORE)/cloud.cpp $(CORE)/direct.cpp $(CORE)/sealed.cpp folder_store.cpp host_key.cpp
+          $(CORE)/cloud.cpp $(CORE)/direct.cpp $(CORE)/sealed.cpp $(CORE)/update.cpp folder_store.cpp host_key.cpp
 LIBS := -lmbedtls -lmbedx509 -lmbedcrypto -ljansson -lz -lpthread
 
 all: unit_test host_test

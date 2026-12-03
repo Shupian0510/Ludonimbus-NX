@@ -56,6 +56,8 @@ struct Shown {
     std::string link_mode = "auto";
     /// The PC said it doesn't know this Switch any more: pair again.
     bool unpaired = false;
+    /// Ask GitHub for a newer version when the app opens (`Config::updates`).
+    bool updates = true;
 };
 
 std::string row_key(const Row& r);
@@ -70,6 +72,8 @@ public:
     static constexpr const char* CA_PATH = "romfs:/certs/cacert.pem";
 
     void init(const std::string& version);
+    /// This version runs for the first time, after another one (set by `init`).
+    bool updated() const { return updated_; }
     bool paired() const { return cfg.paired(); }
 
     /// The latest copy of the state.
@@ -84,6 +88,8 @@ public:
     void refresh(std::function<void()> done);
     /// Ask again without reading the saves (while the PC is still checking).
     void recheck(std::function<void()> done);
+    /// Whether to ask GitHub for a newer version when the app opens.
+    void set_updates(bool on);
     /// Sync through `mode` (`auto`, `pc`, `cloud`) from now on, and connect so.
     void set_link(const std::string& mode, std::function<void()> done);
     /// Back up one game. While the PC is still checking it with the cloud,
@@ -114,6 +120,7 @@ public:
 
 private:
     std::string version_;
+    bool updated_ = false;
     std::mutex lock_;
     Shown shown_;
     std::map<uint64_t, std::shared_ptr<Bytes>> icons_;

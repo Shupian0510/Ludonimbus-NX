@@ -83,4 +83,14 @@ inline std::string NO_CLOUD_YET() {
               "then connect through the PC once");
 }
 
+// Updating the app itself.
+inline std::string update_no_answer(const std::string& why) { return fill(tr("update_no_answer", "GitHub didn't answer ({})"), {why}); }
+inline std::string UPDATE_BAD_ANSWER() { return tr("update_bad_answer", "GitHub has no version this app can install by itself"); }
+inline std::string UPDATE_DAMAGED() { return tr("update_damaged", "The download isn't the whole file; try again"); }
+inline std::string UPDATE_CANT_WRITE() { return tr("update_cant_write", "It couldn't be written to the SD card (is there room?)"); }
+inline std::string UPDATE_TRY_AGAIN() { return tr("update_try_again", "Try again in a moment"); }
+inline std::string update_by_hand(const std::string& version) {
+    return fill(tr("update_by_hand", "The app can't tell where it is on the SD card: download {} from GitHub"), {version});
+}
+
 }  // namespace text
