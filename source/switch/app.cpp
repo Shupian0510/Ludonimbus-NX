@@ -25,6 +25,11 @@ App& App::get() {
 void App::init(const std::string& version) {
     version_ = version;
     cfg = config_load(CONFIG_PATH);
+    if (cfg.version != version) {
+        updated_ = !cfg.version.empty();
+        cfg.version = version;
+        config_save(cfg, CONFIG_PATH);
+    }
     std::string json;
     CloudSettings s;
     if (unseal_file(CLOUD_PATH, json) && parse_cloud_settings(json, s)) shown_.cloud = s.describe();
@@ -32,6 +37,7 @@ void App::init(const std::string& version) {
     shown_.pc_name = cfg.pc_name;
     shown_.pc_host = cfg.pc_host;
     shown_.link_mode = cfg.link;
+    shown_.updates = cfg.updates;
 }
 
 Shown App::shown() {
@@ -184,6 +190,7 @@ void App::publish() {
     s.status = status_;
     s.name = cfg.name.empty() ? cfg.device_name : cfg.name;
     s.link_mode = cfg.link;
+    s.updates = cfg.updates;
     if (engine_) {
         for (const auto& r : rows_) s.undoable[row_key(r)] = engine_->can_undo(r);
         s.checking = link_ != Link::Offline && engine_->checking(rows_);
@@ -298,6 +305,15 @@ void App::set_link(const std::string& mode, std::function<void()> done) {
             connect_now();
         },
         done);
+}
+
+void App::set_updates(bool on) {
+    run(
+        [this, on] {
+            cfg.updates = on;
+            config_save(cfg, CONFIG_PATH);
+        },
+        nullptr);
 }
 
 void App::recheck(std::function<void()> done) {

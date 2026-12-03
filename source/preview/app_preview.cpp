@@ -4,6 +4,7 @@
 // game|take|settings|busy|confirm.
 #include "app.hpp"
 #include "core/strings.hpp"
+#include "updater.hpp"
 
 #include <borealis.hpp>
 #include <cstdlib>
@@ -135,6 +136,36 @@ void App::connect(std::function<void()> done) {
 
 void App::refresh(std::function<void()> done) { connect(done); }
 void App::recheck(std::function<void()> done) { run([] {}, done); }
+void App::set_updates(bool on) {
+    run([this, on] {
+        std::lock_guard<std::mutex> g(lock_);
+        shown_.updates = on;
+    }, nullptr);
+}
+
+// LN_UPDATE=latest|found|failed: what GitHub says.
+Updater& Updater::get() {
+    static Updater u;
+    return u;
+}
+void Updater::init(const std::string&, const std::string&) {}
+UpdateState Updater::state() {
+    std::lock_guard<std::mutex> g(lock_);
+    return state_;
+}
+void Updater::check(std::function<void()> done) {
+    std::string u = getenv("LN_UPDATE") ? getenv("LN_UPDATE") : "latest";
+    {
+        std::lock_guard<std::mutex> g(lock_);
+        state_.kind = u == "found" ? UpdateState::Found : u == "failed" ? UpdateState::Failed : UpdateState::Latest;
+        state_.version = "0.5.0";
+        state_.error = text::update_no_answer("Connection timed out");
+    }
+    if (done) brls::delay(600, done);
+}
+void Updater::download(std::function<void(int)> progress, std::function<void(std::string)>) { progress(45); }
+void Updater::stop() {}
+void Updater::apply() {}
 
 void App::set_link(const std::string& mode, std::function<void()> done) {
     run(

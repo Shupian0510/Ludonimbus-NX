@@ -49,10 +49,11 @@ Pick what it shows with environment variables (see `source/preview/app_preview.c
 | Variable | Values |
 |---|---|
 | `LN_PREVIEW` | `pc`, `direct`, `offline`, `unpaired`, `pair` |
-| `LN_SCREEN` | `list`, `game`, `take`, `settings`, `busy`, `confirm`, `pair` |
+| `LN_SCREEN` | `list`, `game`, `take`, `settings`, `about`, `busy`, `confirm`, `pair` |
 | `LN_LOCALE` | `zh-Hans`, `en-US` |
 | `LN_ROW` | which game `game` and `take` open |
 | `LN_LINK` | `auto`, `pc`, `cloud` (Settings → Sync through) |
+| `LN_UPDATE` | `latest`, `found`, `failed` (About → Update) |
 
 For Chinese, put a Chinese font at `resources/font/font.ttf` next to the preview. Without a display, run it under `Xvfb` and grab the screen with `ffmpeg -f x11grab`.
 
@@ -63,3 +64,5 @@ Into `dev`; `main` is what is released. CI (`build`) builds the .nro and runs th
 ## Releases
 
 A release is a tag `vX.Y.Z` on `main` (the version is set in `CMakeLists.txt`) with the `ludonimbus.nro` CI built from that commit attached, its SHA-256 and notes in Chinese and English.
+
+Installed apps from 0.4.0 on update themselves from it (`source/core/update.cpp`, `source/switch/updater.cpp`): they ask GitHub for the **latest** release and take the asset named exactly `ludonimbus.nro`, checked against the `digest` GitHub gives for it. So publish the release only with that asset attached (draft first), mark it as latest, and don't replace the asset afterwards. A pre-release is never offered. To try an update on a console, build the same commit with a lower version and open it after the release is out.

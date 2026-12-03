@@ -86,6 +86,12 @@
 
 云盘的登录信息加密存在 SD 卡上，用的是只有这台主机有的密钥。Google Drive 的登录是给这台 Switch 单独做的。在电脑上关掉直连或移除这台 Switch 后，Switch 下次连上电脑时删掉云盘的登录信息；在那之前它仍然有效。Switch 丢了的话，WebDAV 密码和 S3 密钥到云盘那边改；Google Drive 在 [myaccount.google.com/permissions](https://myaccount.google.com/permissions) 里移除 Ludonimbus，所有设备都会退出登录（Google 不能只撤销一台）。电脑上的 Ludonimbus 1.0.0 和 1.0.1 在关掉直连或移除 Switch 时会自己这样做。
 
+## 更新
+
+打开应用时会问 GitHub 有没有新版本，有就提示。在 **关于 → 更新** 按一下，就会下载、按 GitHub 给出的校验值核对，然后自动重新打开新版本。你不选就不会安装；新版本完整写进 SD 卡之前，旧版本一直在。不想问的话，关掉 **关于 → 打开时检查更新**，之后只有你自己点检查时才会连 GitHub。
+
+0.4.0 以前的版本不能自己更新：把新的 `ludonimbus.nro` 复制过去覆盖一次。
+
 ## 遇到问题
 
 - **没有找到电脑**：确认电脑上的 Ludonimbus 开着、**允许 Switch 连接** 已打开，两边在同一个局域网里。还不行就用 **输入电脑的地址…**。

@@ -86,6 +86,12 @@ From then on, while the PC is off (or always, with **Only the cloud, directly**)
 
 The cloud's sign-in is kept on the SD card, sealed with a key only this console has. The Google Drive sign-in is made for this Switch alone. After you turn direct access off or remove the Switch on the PC, the Switch deletes the cloud's sign-in the next time it reaches the PC; until then it stays valid. If the Switch is lost, change the WebDAV password or S3 key on the cloud's side; for Google Drive, remove Ludonimbus at [myaccount.google.com/permissions](https://myaccount.google.com/permissions), which signs out every device (Google can't revoke a single one). Ludonimbus 1.0.0 and 1.0.1 on the PC do that by themselves when you turn direct access off or remove the Switch.
 
+## Updates
+
+When the app opens, it asks GitHub whether there is a newer version and says so. **About → Update** downloads it, checks it against the checksum GitHub gives for the release, and opens the new version by itself. Nothing is installed until you choose it, and the old version stays until the new one is whole on the SD card. Turn the question off with **About → Check for updates when opened**; GitHub then isn't contacted unless you check yourself.
+
+Versions before 0.4.0 can't update themselves: copy the new `ludonimbus.nro` over the old one once.
+
 ## When something goes wrong
 
 - **No PC found**: check that Ludonimbus is open on the PC with **Allow Switch connections** on, and that both are on the same network. Then use **Enter the PC's address…**.

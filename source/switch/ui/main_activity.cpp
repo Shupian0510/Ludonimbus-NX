@@ -1,4 +1,5 @@
 #include "ui/screens.hpp"
+#include "updater.hpp"
 
 #include <algorithm>
 
@@ -309,26 +310,101 @@ brls::View* settings_tab() {
     return scroll;
 }
 
+/// Download the version found, then close: it opens by itself.
+void install_update() {
+    std::string version = Updater::get().state().version;
+    busy(trf("update/downloading", version, 0));
+    Updater::get().download([version](int percent) { busy_text(trf("update/downloading", version, percent)); },
+                            [](std::string error) {
+                                if (!error.empty()) {
+                                    busy_done([error] { message(trf("update/not_updated", error)); });
+                                    return;
+                                }
+                                busy_text(tr("update/restarting"));
+                                // The text shows for a moment before the screen closes.
+                                brls::delay(800, [] { brls::Application::quit(); });
+                            });
+}
+
+/// Where updating the app stands; A checks, or updates to the version found.
+class UpdateCell : public brls::DetailCell {
+public:
+    UpdateCell() {
+        setText(tr("update/title"));
+        registerClickAction([this](brls::View*) {
+            UpdateState u = Updater::get().state();
+            if (u.kind == UpdateState::Found) {
+                install_update();
+            } else if (u.kind != UpdateState::Checking) {
+                setDetailText(tr("update/checking"));
+                // The cell may be gone by the time GitHub answers.
+                Updater::get().check([] {
+                    UpdateState now = Updater::get().state();
+                    if (now.kind == UpdateState::Failed) brls::Application::notify(now.error);
+                    MainActivity::update_changed();
+                });
+            }
+            return true;
+        });
+        shown = this;
+        fill();
+    }
+    ~UpdateCell() override {
+        if (shown == this) shown = nullptr;
+    }
+    void fill() {
+        UpdateState u = Updater::get().state();
+        switch (u.kind) {
+            case UpdateState::Unknown:
+                setDetailText(tr("update/check"));
+                break;
+            case UpdateState::Checking:
+                setDetailText(tr("update/checking"));
+                break;
+            case UpdateState::Latest:
+                setDetailText(tr("update/latest"));
+                break;
+            case UpdateState::Found:
+                setDetailText(trf("update/found", u.version));
+                break;
+            case UpdateState::Failed:
+                setDetailText(tr("update/failed"));
+                break;
+        }
+    }
+    static UpdateCell* shown;
+};
+UpdateCell* UpdateCell::shown = nullptr;
+
 brls::View* about_tab(const std::string& version) {
+    auto* scroll = new brls::ScrollingFrame();
     auto* box = new brls::Box(brls::Axis::COLUMN);
-    box->setPadding(50, 60, 40, 60);
+    box->setPadding(30, 60, 30, 60);
     box->setAlignItems(brls::AlignItems::CENTER);
     auto* logo = new brls::Image();
     logo->setImageFromFile(BRLS_ASSET("img/logo.png"));
-    logo->setDimensions(160, 160);
-    logo->setMarginBottom(24);
+    logo->setDimensions(112, 112);
+    logo->setMarginBottom(16);
     box->addView(logo);
     auto* title = new brls::Label();
     title->setText("Ludonimbus " + version);
     title->setFontSize(30);
-    title->setMarginBottom(20);
+    title->setMarginBottom(14);
     box->addView(title);
     auto* about = new brls::Label();
     about->setText(tr("about/text"));
     about->setSingleLine(false);
     about->setHorizontalAlign(brls::HorizontalAlign::CENTER);
-    about->setMarginBottom(30);
+    about->setMarginBottom(24);
     box->addView(about);
+    auto* update = new UpdateCell();
+    update->setWidthPercentage(100);
+    box->addView(update);
+    auto* ask = new brls::BooleanCell();
+    ask->init(tr("update/auto"), App::get().shown().updates, [](bool on) { App::get().set_updates(on); });
+    ask->setWidthPercentage(100);
+    ask->setMarginBottom(24);
+    box->addView(ask);
     auto* links = new brls::Label();
     links->setText("github.com/Shupian0510/Ludonimbus-NX\n" + tr("about/licence"));
     links->setSingleLine(false);
@@ -336,7 +412,8 @@ brls::View* about_tab(const std::string& version) {
     links->setFontSize(18);
     links->setTextColor(color("app/dim"));
     box->addView(links);
-    return box;
+    scroll->setContentView(box);
+    return scroll;
 }
 
 std::string version_text;
@@ -413,6 +490,16 @@ void MainActivity::show_settings() {
     // The users' tabs (at least one), the separator, then Settings.
     size_t users = std::count(main_activity->users_.begin(), main_activity->users_.end(), ',');
     main_activity->tabs_->focusTab((int)std::max<size_t>(users, 1) + 1);
+}
+
+void MainActivity::show_about() {
+    if (!main_activity || !main_activity->tabs_) return;
+    size_t users = std::count(main_activity->users_.begin(), main_activity->users_.end(), ',');
+    main_activity->tabs_->focusTab((int)std::max<size_t>(users, 1) + 2);
+}
+
+void MainActivity::update_changed() {
+    if (UpdateCell::shown) UpdateCell::shown->fill();
 }
 
 void connect_all() {

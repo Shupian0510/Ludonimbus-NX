@@ -36,6 +36,8 @@ Config config_load(const std::string& path) {
         c.name = str(j, "name");
         c.link = str(j, "link", "auto");
         if (c.link != "pc" && c.link != "cloud") c.link = "auto";
+        c.updates = !json_is_false(json_object_get(j, "updates"));
+        c.version = str(j, "version");
         const char* key;
         json_t* v;
         json_object_foreach(json_object_get(j, "users"), key, v) {
@@ -78,6 +80,8 @@ bool config_save(const Config& c, const std::string& path) {
     json_object_set_new(j, "token", json_string(c.token.c_str()));
     json_object_set_new(j, "name", json_string(c.name.c_str()));
     json_object_set_new(j, "link", json_string(c.link.c_str()));
+    json_object_set_new(j, "updates", json_boolean(c.updates));
+    json_object_set_new(j, "version", json_string(c.version.c_str()));
     json_t* users = json_object();
     for (const auto& [uid, u] : c.users) {
         json_t* v = json_object();

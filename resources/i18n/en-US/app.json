@@ -124,6 +124,21 @@
     "pair_another": "Pair with another PC…",
     "pair_again": "Pair again…"
   },
+  "update": {
+    "title": "Update",
+    "check": "Check for updates",
+    "checking": "Checking…",
+    "latest": "Up to date",
+    "found": "Update to {}",
+    "failed": "Couldn't check, try again",
+    "auto": "Check for updates when opened",
+    "notify": "Ludonimbus {} is out: update it in About",
+    "downloading": "Downloading Ludonimbus {}… {}%",
+    "restarting": "Downloaded. Ludonimbus opens again in a moment…",
+    "not_updated": "Not updated: {}",
+    "updated": "Updated to Ludonimbus {}",
+    "failed_before": "The last update wasn't installed; this is still the old version. You can try again in About."
+  },
   "about": {
     "text": "Backs up your Switch saves to your own cloud through Ludonimbus on your PC, and takes them back when you choose.",
     "licence": "MIT licence · borealis (Apache 2.0) · libnx, mbedTLS, jansson, zlib, curl"
@@ -192,6 +207,12 @@
     "cant_open_save": "Couldn't open this game's save (is the game running?): ",
     "pc_too_old": "Ludonimbus on the PC is too old for this app: update it",
     "app_too_old": "This app is too old for Ludonimbus on the PC: update it",
-    "cert_mismatch": "The PC answered with another certificate than it announced. Not paired."
+    "cert_mismatch": "The PC answered with another certificate than it announced. Not paired.",
+    "update_no_answer": "GitHub didn't answer ({})",
+    "update_bad_answer": "GitHub has no version this app can install by itself",
+    "update_damaged": "The download isn't the whole file; try again",
+    "update_cant_write": "It couldn't be written to the SD card (is there room?)",
+    "update_try_again": "Try again in a moment",
+    "update_by_hand": "The app can't tell where it is on the SD card: download {} from GitHub"
   }
 }
