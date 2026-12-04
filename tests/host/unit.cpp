@@ -29,8 +29,10 @@
 #include <fstream>
 #include <functional>
 #include <jansson.h>
+#include <map>
 #include <netinet/in.h>
 #include <poll.h>
+#include <set>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
@@ -324,6 +326,96 @@ static void webdav_servers() {
         http.answer = [&](const HttpRequest&) -> FakeHttp::Answer { return {429, "", {{"retry-after", "120"}}}; };
         check(!store->get("seen.json", b, missing) && http.sent.size() == 1, "WebDAV: a long wait isn't waited for");
     }
+}
+
+/// InfiniCloud (TeraCLOUD, Ludonimbus issue 248) refuses a file in a folder
+/// that isn't there with 403, where others answer 404 or 409. The folders are
+/// made then and the file goes up; an account that may really not write there
+/// is still told so.
+static void webdav_missing_folders() {
+    CloudSettings s;
+    s.kind = "webdav";
+    s.url = "https://dav.example.com/dav";
+    s.folder = "Ludonimbus";
+    const std::string base = "https://dav.example.com/dav/Ludonimbus/";
+    // The folders there ("" is Ludonimbus's own), and answers given instead.
+    std::set<std::string> dirs = {"", "consoles"};
+    std::map<std::string, int> refuse_mkcol;
+    int refuse_put = 0;
+    auto rel = [&](const HttpRequest& r) {
+        std::string p = r.url.substr(base.size());
+        if (!p.empty() && p.back() == '/') p.pop_back();
+        return p;
+    };
+    auto parent = [](const std::string& p) {
+        size_t cut = p.rfind('/');
+        return cut == std::string::npos ? std::string() : p.substr(0, cut);
+    };
+    FakeHttp http;
+    http.answer = [&](const HttpRequest& r) -> FakeHttp::Answer {
+        std::string p = rel(r);
+        if (r.method == "PUT") return {!dirs.count(parent(p)) ? 403 : refuse_put ? refuse_put : 201, "", {}};
+        if (r.method == "PROPFIND") return {dirs.count(p) ? 207 : 404, "", {}};
+        if (r.method == "MKCOL") {
+            auto refused = refuse_mkcol.find(p);
+            if (refused != refuse_mkcol.end()) {
+                int status = refused->second;
+                refuse_mkcol.erase(refused);
+                return {status, "", {}};
+            }
+            if (dirs.count(p)) return {405, "", {}};
+            if (!dirs.count(parent(p))) return {409, "", {}};
+            dirs.insert(p);
+        }
+        return {201, "", {}};
+    };
+    auto trail = [&]() {
+        std::vector<std::string> out;
+        for (const auto& r : http.sent) out.push_back(r.method + " " + rel(r));
+        http.sent.clear();
+        return out;
+    };
+
+    auto store = make_store(s, http);
+    bool done = store->put("consoles/nx-abc/inbox/01X.zip", bytes("zip"));
+    bool depth = http.sent.size() > 1 && header(http.sent[1], "Depth") == "0";
+    std::vector<std::string> want = {
+        "PUT consoles/nx-abc/inbox/01X.zip.part",
+        "PROPFIND consoles/nx-abc/inbox",
+        "MKCOL consoles",
+        "MKCOL consoles/nx-abc",
+        "MKCOL consoles/nx-abc/inbox",
+        "PUT consoles/nx-abc/inbox/01X.zip.part",
+        "MOVE consoles/nx-abc/inbox/01X.zip.part",
+    };
+    check(done && trail() == want && depth, "InfiniCloud: refused for a missing folder, the folder looked at and made, the file up");
+    done = store->put("consoles/nx-abc/inbox/01Y.zip", bytes("zip"));
+    want = {"PUT consoles/nx-abc/inbox/01Y.zip.part", "MOVE consoles/nx-abc/inbox/01Y.zip.part"};
+    check(done && trail() == want, "InfiniCloud: a folder made once is written to straight away");
+
+    refuse_put = 403;
+    bool first = store->put("consoles/nx-abc/inbox/01Z.zip", bytes("zip"));
+    size_t known = trail().size();
+    auto fresh = make_store(s, http);
+    bool second = fresh->put("consoles/nx-abc/inbox/01Z.zip", bytes("zip"));
+    size_t unknown = trail().size();
+    check(!first && !second && known == 1 && unknown == 2 && store->error == text::CLOUD_DENIED() && fresh->error == text::CLOUD_DENIED(),
+          "WebDAV: an account that may not write there is told so, after one look at a folder not known to be there");
+    refuse_put = 0;
+
+    // Refused to make a folder that is there already, where others answer
+    // 405: it is there, which is all that was asked.
+    for (int status : {403, 409}) {
+        refuse_mkcol["consoles"] = status;
+        std::string console = "consoles/nx-" + std::to_string(status);
+        bool made = make_store(s, http)->put(console + "/inbox/01X.zip", bytes("zip"));
+        trail();
+        check(made && dirs.count(console + "/inbox") && refuse_mkcol.empty(), "WebDAV: a folder that is there, refused with " + std::to_string(status));
+    }
+    refuse_mkcol["consoles/nx-def"] = 403;
+    auto denied = make_store(s, http);
+    bool made = denied->put("consoles/nx-def/inbox/01X.zip", bytes("zip"));
+    check(!made && denied->error == text::CLOUD_DENIED() && !dirs.count("consoles/nx-def"), "WebDAV: a folder that can't be made is an error");
 }
 
 static void s3() {
@@ -777,6 +869,7 @@ int main(int argc, char** argv) {
     settings();
     webdav();
     webdav_servers();
+    webdav_missing_folders();
     s3();
     drive();
     direct(work);
