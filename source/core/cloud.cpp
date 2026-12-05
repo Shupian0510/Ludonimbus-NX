@@ -105,6 +105,10 @@ bool ok(int status) { return status >= 200 && status < 300; }
 // from the start (its `PUT` shows a file only once all of it arrived), and
 // OpenList answers 500 or 423 whenever anything else writes to its database.
 // The others get direct uploads from the first `MOVE` that fails on.
+//
+// InfiniCloud (TeraCLOUD) refuses a file in a folder that isn't there with
+// 403, where others answer 404 or 409: a look at the folder tells that from
+// an account that may not write in it.
 
 class WebDavStore : public CloudStore {
 public:
@@ -124,8 +128,7 @@ public:
     bool get(const std::string& path, Bytes& out, bool& missing) override {
         missing = false;
         HttpResult r = patient("GET", url(path, false), {}, true);
-        // Nutstore's 409 when the folder above the file's is missing too.
-        if (r.status == 404 || (r.status == 409 && r.text().find("AncestorsNotFound") != std::string::npos)) {
+        if (says_missing(r)) {
             missing = true;
             return false;
         }
@@ -176,10 +179,31 @@ private:
         return false;
     }
 
-    /// One whole file, its folders made when the server says they're missing.
+    /// The answer says there is nothing at the path: 404, or Nutstore's 409
+    /// when the folder above it is missing too.
+    static bool says_missing(const HttpResult& r) {
+        return r.status == 404 || (r.status == 409 && r.text().find("AncestorsNotFound") != std::string::npos);
+    }
+
+    enum class Look { There, Missing, Neither };
+
+    /// What a `PROPFIND` of the folder `dir` says. One that is there is known
+    /// from then on, with the folders above it.
+    Look look(const std::string& dir) {
+        HttpResult r = patient("PROPFIND", url(dir, true), {}, false, {{"Depth", "0"}});
+        if (says_missing(r)) return Look::Missing;
+        if (!ok(r.status)) return Look::Neither;
+        std::string at;
+        for (const auto& seg : segments(dir)) known_.insert(at = join({at, seg}));
+        return Look::There;
+    }
+
+    /// One whole file, its folders made when the server says they're missing:
+    /// 404 or 409, or a 403 for a folder a look finds missing (InfiniCloud).
     bool put_to(const std::string& path, const std::string& parent, const Bytes& data) {
         HttpResult r = patient("PUT", url(path, false), data);
-        if (r.status == 404 || r.status == 409) {
+        bool missing = r.status == 404 || r.status == 409 || (r.status == 403 && !known_.count(parent) && look(parent) == Look::Missing);
+        if (missing) {
             if (!make_dirs(parent)) return false;
             r = patient("PUT", url(path, false), data);
         }
@@ -191,9 +215,10 @@ private:
     /// `send`, again when the server turns the request away for the moment:
     /// at most twice more, after the wait it asks for (up to 10 s), else 1 s
     /// and 2 s. Only for requests that do the same when they arrive twice.
-    HttpResult patient(const std::string& method, const std::string& u, const Bytes& body, bool follow = false) {
+    HttpResult patient(const std::string& method, const std::string& u, const Bytes& body, bool follow = false,
+                       const std::vector<std::pair<std::string, std::string>>& headers = {}) {
         for (int attempt = 0;; attempt++) {
-            HttpResult r = send(method, u, body, {}, follow);
+            HttpResult r = send(method, u, body, headers, follow);
             bool busy = r.status == 423 || r.status == 429 || r.status == 500 || (r.status >= 502 && r.status <= 504);
             if (!busy || attempt == 2) return r;
             std::string asked = r.header("retry-after");
@@ -223,14 +248,19 @@ private:
         return http_.send(r);
     }
 
-    /// Make every folder of `dir`, from the top (one that exists answers 405).
+    /// Make every folder of `dir`, from the top. One that exists answers 405
+    /// (or 301), and on some servers 403 or 409, which otherwise say that the
+    /// account may not make it or that the folder above it is missing: a look
+    /// at it tells.
     bool make_dirs(const std::string& dir) {
         std::string at;
         for (const auto& seg : segments(dir)) {
             at = join({at, seg});
             if (known_.count(at)) continue;
             HttpResult r = send("MKCOL", url(at, true), {}, {});
-            if (!ok(r.status) && r.status != 405 && r.status != 301) {
+            bool there = ok(r.status) || r.status == 405 || r.status == 301;
+            if (!there && (r.status == 403 || r.status == 409)) there = look(at) == Look::There;
+            if (!there) {
                 error = failure(r);
                 return false;
             }
